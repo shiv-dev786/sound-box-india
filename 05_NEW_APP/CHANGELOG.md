@@ -1,0 +1,40 @@
+# Changelog
+
+All releases keep `versionName = 1.0`. Distinguish them by `versionCode` and the Git tag
+`v1.0-<versionCode>`.
+
+## v1.0-3 (versionCode 3)
+
+- New **Settings → Payment Announcement** merchant announcement system: shop/business name,
+  custom opening sentence, custom payment sentence, custom ending sentence, amount formatting
+  (digits / Indian grouping / spoken words), Hindi + English (all existing languages kept),
+  Android TTS voice selection where the device supports it, speech rate/pitch, live ₹500 sample
+  preview and test announcement, and an enable/disable switch.
+- Smart template variables `{amount}`, `{shop}`, `{app}`, `{time}` usable in any sentence,
+  with sanitized values (a shop name cannot inject variables) and length caps.
+- Merchant templates and shop name are stored locally only, encrypted with the Android Keystore
+  (same DataStore + SecretBox as profile/voice text). No cloud, no uploads.
+- Detection hardening: failed/pending/declined/reversed/refunded/cancelled wording now rejects
+  even template matches; the credited amount wins over a balance mentioned elsewhere; messages
+  with multiple different amounts and no credit-word anchor are ignored instead of guessed;
+  amounts written with their unit ("500 रुपये प्राप्त हुए") are recognised.
+- Clear labelling everywhere: announcements are **notification-based**, not bank-confirmed
+  payment verification.
+- `versionName` unchanged (`1.0`); `versionCode` incremented to `3`.
+
+## v1.0-2 (versionCode 2)
+
+- New premium OLED neon-glass interface across every screen.
+- New Sound Box India launcher icon (adaptive foreground/background, all mipmap densities,
+  round icon, Android 12 splash, dashboard header, About screen and notification large icon).
+- Room database replaces the hand-written SQLite helper, with an automatic one-time import
+  of the previous database (sensitive columns still encrypted with the Android Keystore).
+- New screens: notification manager, voice customization, app-wise controls, privacy &
+  security dashboard, update center, about.
+- App-wise enable/disable controls and speech rate/pitch.
+- GitHub Releases update system: versionCode comparison, HTTPS-only download with a host
+  allow-list, SHA-256 verification, APK signing-certificate pinning, and Android's official
+  package installer (never silent).
+- `versionName` set to `1.0`; `versionCode` incremented to `2`.
+- Manifest tightened: boot receiver no longer exported, FileProvider for updates,
+  network security config, INTERNET only for updates.

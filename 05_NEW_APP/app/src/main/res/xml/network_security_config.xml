@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Hard network policy:
+  - cleartext (HTTP) traffic is refused everywhere,
+  - only system certificate authorities are trusted, so a user-installed MITM
+    certificate cannot silently intercept an update download.
+  The updater additionally allow-lists api.github.com / github.com and their
+  release-asset CDN hosts in code, and re-validates every redirect hop.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sound Box India</string>
+    <string name="monitor_channel_name">Payment monitoring</string>
+    <string name="monitor_channel_desc">Keeps payment alerts running</string>
+    <string name="monitor_title">Payment alerts are on</string>
+    <string name="monitor_text">Listening for UPI payment notifications</string>
+    <string name="monitor_disabled_title">Payment alerts are off</string>
+    <string name="monitor_disabled_text">Open Sound Box India to enable alerts</string>
+    <string name="disclaimer_title">Payment verification</string>
+    <string name="disclaimer_en">This alert comes from your phone\'s notifications, not from your bank. It is not a bank-verified payment confirmation. Always confirm the credit in your bank or UPI app before handing over goods or services.</string>
+    <string name="disclaimer_hi">यह सूचना आपके फ़ोन की नोटिफ़िकेशन से आती है, बैंक से नहीं। यह बैंक द्वारा सत्यापित भुगतान की पुष्टि नहीं है। सामान या सेवा देने से पहले अपने बैंक या UPI ऐप में राशि जमा होने की पुष्टि अवश्य करें।</string>
+</resources>
