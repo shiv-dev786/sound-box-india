@@ -4,6 +4,7 @@
 # Core Android entry points (Application, Activity, Services, BroadcastReceivers)
 -keep public class dev.soundbox.local.SoundboxApp { *; }
 -keep public class dev.soundbox.local.MainActivity { *; }
+-keep public class dev.soundbox.local.PaymentPopupActivity { *; }
 -keep public class dev.soundbox.local.detection.PaymentNotificationListener { *; }
 -keep public class dev.soundbox.local.detection.PaymentMonitorService { *; }
 -keep public class dev.soundbox.local.detection.BootReceiver { *; }

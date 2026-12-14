@@ -3,6 +3,7 @@ package dev.soundbox.local.detection
 import android.content.Context
 import dev.soundbox.local.core.common.sha256
 import dev.soundbox.local.core.model.AppSettings
+import dev.soundbox.local.core.model.PaymentPopupEvent
 import dev.soundbox.local.core.model.Transaction
 import dev.soundbox.local.core.model.TransactionSource
 import dev.soundbox.local.data.CustomAppRepository
@@ -35,6 +36,10 @@ class DetectionPipeline(
     private val _lastEvent = MutableStateFlow<String?>(null)
     val lastEvent: StateFlow<String?> = _lastEvent.asStateFlow()
 
+    /** Active full-screen payment pop-up event emitted strictly for real incoming payments. */
+    private val _activePopup = MutableStateFlow<PaymentPopupEvent?>(null)
+    val activePopup: StateFlow<PaymentPopupEvent?> = _activePopup.asStateFlow()
+
     /** Serializes concurrent notification callbacks so the same payment can never announce twice. */
     private val recordMutex = Mutex()
 
@@ -63,9 +68,15 @@ class DetectionPipeline(
         return parser.isSupported(packageName, cachedCustomApps.keys)
     }
 
+    fun dismissPopup() {
+        _activePopup.value = null
+        PaymentPopupNotifier.cancel(context)
+    }
+
     fun clearRuntimeState() {
         deduplicator.reset()
         _lastEvent.value = null
+        dismissPopup()
     }
 
     suspend fun handle(
@@ -101,6 +112,7 @@ class DetectionPipeline(
             amount = parsed.amount,
             payer = parsed.payerName,
             appName = parsed.appName,
+            referenceId = parsed.referenceId,
             timestamp = postedAt,
             source = TransactionSource.NOTIFICATION,
             settingsSnapshot = current,
@@ -117,6 +129,7 @@ class DetectionPipeline(
             amount = parsed.amount,
             payer = parsed.payerName,
             appName = "Bank SMS",
+            referenceId = parsed.referenceId,
             timestamp = timestamp,
             source = TransactionSource.SMS,
             settingsSnapshot = current,
@@ -128,6 +141,7 @@ class DetectionPipeline(
         amount: java.math.BigDecimal,
         payer: String,
         appName: String,
+        referenceId: String?,
         timestamp: Long,
         source: TransactionSource,
         settingsSnapshot: AppSettings,
@@ -159,7 +173,32 @@ class DetectionPipeline(
                 payerName = payer,
                 timestampMs = timestamp
             )
+            val willSpeak = !settingsSnapshot.muted && settingsSnapshot.merchantEnabled
             announcements.enqueueText(announcementText, settingsSnapshot.language, amount)
+
+            // Trigger Full-Screen Payment Pop-Up (strictly for real incoming payments when enabled).
+            if (settingsSnapshot.fullScreenPopupEnabled) {
+                val popupEvent = PaymentPopupEvent(
+                    eventId = transaction.transactionId,
+                    amount = amount,
+                    payerName = payer,
+                    upiApp = appName,
+                    timestamp = timestamp,
+                    referenceId = referenceId,
+                    announcementText = announcementText,
+                    language = settingsSnapshot.language,
+                    ultraLoudMode = settingsSnapshot.ultraLoudMode,
+                    soundPlayed = willSpeak
+                )
+                _activePopup.value = popupEvent
+                if (!AppLifecycleTracker.isMainForeground) {
+                    PaymentPopupNotifier.showFullScreenPaymentAlert(
+                        context = context,
+                        event = popupEvent,
+                        autoDismissSeconds = settingsSnapshot.popupAutoDismiss.seconds
+                    )
+                }
+            }
 
             // Auto-save AES-256-GCM encrypted backup (.enc) inside Documents/SoundBoxIndia/ when enabled (100% offline).
             if (settingsSnapshot.deviceOnlyBackup) {

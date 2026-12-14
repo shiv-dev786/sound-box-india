@@ -19,6 +19,7 @@ import dev.soundbox.local.core.model.AnnouncementBlock
 import dev.soundbox.local.core.model.AnnouncementPreset
 import dev.soundbox.local.core.model.AppSettings
 import dev.soundbox.local.core.model.Language
+import dev.soundbox.local.core.model.PopupAutoDismiss
 import dev.soundbox.local.core.model.ThemeMode
 import dev.soundbox.local.core.model.VoiceGender
 import dev.soundbox.local.core.security.SecretBox
@@ -74,6 +75,8 @@ class SettingsRepository(private val context: Context) {
         val PERSONALISED_EXP = booleanPreferencesKey("personalised_experience")
         val DEVICE_ONLY_BACKUP = booleanPreferencesKey("device_only_backup")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
+        val FULL_SCREEN_POPUP_ENABLED = booleanPreferencesKey("full_screen_popup_enabled")
+        val POPUP_AUTO_DISMISS = stringPreferencesKey("popup_auto_dismiss")
 
         val LEGACY_UPI_ID = stringPreferencesKey("upi_id")
     }
@@ -127,7 +130,9 @@ class SettingsRepository(private val context: Context) {
                     shareAnonymousUsage = prefs[Keys.SHARE_ANON_USAGE] ?: false,
                     personalisedExperience = prefs[Keys.PERSONALISED_EXP] ?: false,
                     deviceOnlyBackup = prefs[Keys.DEVICE_ONLY_BACKUP] ?: true,
-                    appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false
+                    appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
+                    fullScreenPopupEnabled = prefs[Keys.FULL_SCREEN_POPUP_ENABLED] ?: true,
+                    popupAutoDismiss = PopupAutoDismiss.fromCode(prefs[Keys.POPUP_AUTO_DISMISS])
                 )
             }.getOrElse { error ->
                 AppLog.warn("settings", "Settings mapping error; falling back to defaults", error)
@@ -241,6 +246,12 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setAppLockEnabled(value: Boolean) =
         edit { it[Keys.APP_LOCK_ENABLED] = value }
+
+    suspend fun setFullScreenPopupEnabled(value: Boolean) =
+        edit { it[Keys.FULL_SCREEN_POPUP_ENABLED] = value }
+
+    suspend fun setPopupAutoDismiss(value: PopupAutoDismiss) =
+        edit { it[Keys.POPUP_AUTO_DISMISS] = value.code }
 
     suspend fun reset() = edit { it.clear() }
 

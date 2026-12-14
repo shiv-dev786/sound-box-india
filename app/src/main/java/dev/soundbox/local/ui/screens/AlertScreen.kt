@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.HorizontalDivider
@@ -77,6 +79,7 @@ import dev.soundbox.local.core.model.AnnouncementBlock
 import dev.soundbox.local.core.model.AnnouncementPreset
 import dev.soundbox.local.core.model.AppSettings
 import dev.soundbox.local.core.model.Language
+import dev.soundbox.local.core.model.PopupAutoDismiss
 import dev.soundbox.local.core.model.VoiceGender
 import dev.soundbox.local.tts.MerchantAnnouncementComposer
 import dev.soundbox.local.ui.components.GlassCard
@@ -112,7 +115,11 @@ private const val TEST_CLICK_DEBOUNCE_MS = 1_000L
 fun AlertScreen(
     settings: AppSettings,
     listenerEnabled: Boolean,
+    fullScreenIntentAllowed: Boolean = true,
     onToggleAnnouncementSound: (Boolean) -> Unit,
+    onToggleFullScreenPopup: (Boolean) -> Unit,
+    onSelectPopupAutoDismiss: (PopupAutoDismiss) -> Unit,
+    onOpenFullScreenIntentSettings: () -> Unit,
     onVolumeChange: (Int) -> Unit,
     onToggleUltraLoudMode: (Boolean) -> Unit,
     onLanguageSelect: (Language) -> Unit,
@@ -339,6 +346,143 @@ fun AlertScreen(
                             .fillMaxWidth()
                             .testTag("grant_notification_access_button")
                     )
+                }
+            }
+        }
+
+        // Card 1B — Full-Screen Payment Pop-Up & Auto-Dismiss Timer
+        item(key = "alert_fullscreen_popup_card") {
+            GlassCard(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                contentPadding = 16.dp
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (settings.fullScreenPopupEnabled) EmeraldSoft else SurfaceMuted),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Fullscreen,
+                            contentDescription = null,
+                            tint = if (settings.fullScreenPopupEnabled) EmeraldGreen else SlateSecondary
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Full-Screen Payment Pop-Up",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = SlatePrimary
+                        )
+                        Text(
+                            text = "फुल-स्क्रीन पेमेंट पॉप-अप",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateSecondary
+                        )
+                    }
+                    Box(modifier = Modifier.testTag("fullscreen_popup_switch")) {
+                        NeonSwitch(
+                            checked = settings.fullScreenPopupEnabled,
+                            onCheckedChange = onToggleFullScreenPopup,
+                            activeColor = EmeraldGreen
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Text(
+                    text = if (settings.fullScreenPopupEnabled) {
+                        "Shows an instant full-screen payment confirmation over the app or lock screen whenever a real UPI payment arrives."
+                    } else {
+                        "Pop-up screen is OFF — voice announcements and local history continue normally."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SlateSecondary
+                )
+
+                if (settings.fullScreenPopupEnabled) {
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider(color = CardBorder)
+                    Spacer(Modifier.height(12.dp))
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.Timer,
+                            contentDescription = null,
+                            tint = RoyalBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Auto-Dismiss Timer / ऑटो-क्लोज़ टाइमर",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SlateSecondary
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PopupAutoDismiss.entries.forEach { option ->
+                            val selected = settings.popupAutoDismiss == option
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) NavyDeep else SurfaceMuted,
+                                border = if (selected) null else BorderStroke(1.dp, CardBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectPopupAutoDismiss(option) }
+                                    .testTag("popup_dismiss_${option.code}")
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = if (option == PopupAutoDismiss.MANUAL) {
+                                            option.labelEn
+                                        } else {
+                                            "After ${option.labelEn}"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) Color.White else SlatePrimary,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = option.labelHi,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) Color.White.copy(alpha = 0.78f) else SlateSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (!fullScreenIntentAllowed) {
+                        Spacer(Modifier.height(12.dp))
+                        NeonOutlineButton(
+                            text = "Allow Lock-Screen Pop-Up in Android Settings",
+                            onClick = onOpenFullScreenIntentSettings,
+                            tint = RoyalBlue,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("allow_fullscreen_intent_button")
+                        )
+                    }
                 }
             }
         }

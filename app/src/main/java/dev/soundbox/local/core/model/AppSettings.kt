@@ -50,7 +50,10 @@ data class AppSettings(
     val shareAnonymousUsage: Boolean = false,
     val personalisedExperience: Boolean = false,
     val deviceOnlyBackup: Boolean = true,
-    val appLockEnabled: Boolean = false
+    val appLockEnabled: Boolean = false,
+    // --- Full-Screen Payment Received Pop-Up ---
+    val fullScreenPopupEnabled: Boolean = true,
+    val popupAutoDismiss: PopupAutoDismiss = PopupAutoDismiss.FIFTEEN_SECONDS
 ) {
     companion object {
         const val DEFAULT_SPEECH_RATE = 1.0f

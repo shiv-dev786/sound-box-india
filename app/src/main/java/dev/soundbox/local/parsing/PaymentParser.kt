@@ -9,7 +9,8 @@ data class ParsedPayment(
     val amount: BigDecimal,
     val payerName: String,
     val appName: String,
-    val confidence: Confidence
+    val confidence: Confidence,
+    val referenceId: String? = null
 )
 
 class PaymentParser(private val config: ParsingConfig) {
@@ -65,6 +66,7 @@ class PaymentParser(private val config: ParsingConfig) {
             return null
         }
 
+        val referenceId = extractReferenceId(text)
         val template = config.templates.firstOrNull { packageName in it.packages }
         if (template != null) {
             for (pattern in template.patterns) {
@@ -74,7 +76,7 @@ class PaymentParser(private val config: ParsingConfig) {
                     ?.let { match.groupValues.getOrNull(it) }
                     ?.let { cleanPayer(it) }
                     ?: "Customer"
-                return ParsedPayment(amount, payer, template.appName, Confidence.HIGH)
+                return ParsedPayment(amount, payer, template.appName, Confidence.HIGH, referenceId)
             }
         }
 
@@ -92,7 +94,7 @@ class PaymentParser(private val config: ParsingConfig) {
         val appName = customApps[packageName]
             ?: dev.soundbox.local.core.model.DefaultUpiApps.nameFor(packageName)
             ?: "UPI"
-        return ParsedPayment(amount, payer, appName, Confidence.MEDIUM)
+        return ParsedPayment(amount, payer, appName, Confidence.MEDIUM, referenceId)
     }
 
     fun parseSms(rawText: String): ParsedPayment? {
@@ -107,7 +109,7 @@ class PaymentParser(private val config: ParsingConfig) {
         if (config.debitKeywords.any { lower.contains(it) }) return null
         if (NEGATED_CREDIT.any { lower.contains(it) }) return null
         val amount = extractGenericAmount(text) ?: return null
-        return ParsedPayment(amount, extractGenericPayer(text), "Bank SMS", Confidence.MEDIUM)
+        return ParsedPayment(amount, extractGenericPayer(text), "Bank SMS", Confidence.MEDIUM, extractReferenceId(text))
     }
 
     fun isKnownBankSender(sender: String): Boolean {
@@ -172,7 +174,22 @@ class PaymentParser(private val config: ParsingConfig) {
         return value.ifBlank { "Customer" }
     }
 
+    private fun extractReferenceId(text: String): String? {
+        for (pattern in REFERENCE_PATTERNS) {
+            val match = pattern.find(text)?.groupValues?.getOrNull(1)?.trim()
+            if (!match.isNullOrBlank() && match.any { it.isDigit() }) {
+                return match.take(28)
+            }
+        }
+        return null
+    }
+
     companion object {
+        private val REFERENCE_PATTERNS = listOf(
+            Regex("(?:upi\\s*ref(?:erence)?(?:\\s*(?:no\\.?|id|#))?|utr(?:\\s*(?:no\\.?|id|#))?)\\s*[:#-]?\\s*([A-Za-z0-9]{8,28})", RegexOption.IGNORE_CASE),
+            Regex("(?:txn(?:\\s*id)?|transaction\\s*id|ref(?:erence)?\\s*(?:no\\.?|id))\\s*[:#-]?\\s*([A-Za-z0-9]{8,28})", RegexOption.IGNORE_CASE)
+        )
+
         private val GROUP_SUMMARY = Regex(
             "\\b\\d{1,3}\\s+(payments?|transactions?|people|customers)\\b",
             RegexOption.IGNORE_CASE

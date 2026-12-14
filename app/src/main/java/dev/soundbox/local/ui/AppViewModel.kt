@@ -13,6 +13,8 @@ import dev.soundbox.local.core.model.AnnouncementPreset
 import dev.soundbox.local.core.model.AppSettings
 import dev.soundbox.local.core.model.CustomUpiApp
 import dev.soundbox.local.core.model.Language
+import dev.soundbox.local.core.model.PaymentPopupEvent
+import dev.soundbox.local.core.model.PopupAutoDismiss
 import dev.soundbox.local.core.model.StaffMember
 import dev.soundbox.local.core.model.Transaction
 import dev.soundbox.local.core.model.VoiceGender
@@ -51,6 +53,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val customApps: StateFlow<List<CustomUpiApp>> = container.customApps.apps
 
     val lastEvent: StateFlow<String?> = container.detection.lastEvent
+
+    val activePopup: StateFlow<PaymentPopupEvent?> = container.detection.activePopup
 
     val listenerConnected: StateFlow<Boolean> = PaymentNotificationListener.isConnected
 
@@ -319,6 +323,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAppLockEnabled(value: Boolean) = viewModelScope.launch {
         container.settings.setAppLockEnabled(value)
+    }
+
+    fun setFullScreenPopupEnabled(value: Boolean) = viewModelScope.launch {
+        container.settings.setFullScreenPopupEnabled(value)
+    }
+
+    fun setPopupAutoDismiss(value: PopupAutoDismiss) = viewModelScope.launch {
+        container.settings.setPopupAutoDismiss(value)
+    }
+
+    fun dismissActivePopup() {
+        container.detection.dismissPopup()
     }
 
     fun setAnnouncementPreset(preset: AnnouncementPreset) = viewModelScope.launch {

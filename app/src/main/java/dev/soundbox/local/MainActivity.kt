@@ -13,6 +13,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -89,7 +93,9 @@ import dev.soundbox.local.core.security.AppLockHelper
 import dev.soundbox.local.data.EncryptedBackupSummary
 import dev.soundbox.local.data.LocalStorageManager
 import dev.soundbox.local.data.SavedLocalFile
+import dev.soundbox.local.detection.AppLifecycleTracker
 import dev.soundbox.local.detection.MonitorController
+import dev.soundbox.local.detection.PaymentPopupNotifier
 import dev.soundbox.local.domain.PdfReportGenerator
 import dev.soundbox.local.domain.UpiQrGenerator
 import dev.soundbox.local.ui.AppViewModel
@@ -102,6 +108,7 @@ import dev.soundbox.local.ui.screens.HistoryScreen
 import dev.soundbox.local.ui.screens.HomeScreen
 import dev.soundbox.local.ui.screens.OnboardingScreen
 import dev.soundbox.local.ui.screens.PaymentAnnouncementScreen
+import dev.soundbox.local.ui.screens.PaymentReceivedPopup
 import dev.soundbox.local.ui.screens.PrivacyScreen
 import dev.soundbox.local.ui.screens.ReportsScreen
 import dev.soundbox.local.ui.screens.SettingsScreen
@@ -128,8 +135,11 @@ import dev.soundbox.local.update.UpdateState
 
 class MainActivity : FragmentActivity() {
 
+    private var pendingRoute by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingRoute = intent?.getStringExtra(EXTRA_INITIAL_ROUTE)
         if (!BuildConfig.DEBUG) {
             runCatching {
                 window.setFlags(
@@ -150,8 +160,34 @@ class MainActivity : FragmentActivity() {
         }
         setContent {
             val viewModel: AppViewModel = viewModel(factory = AppViewModel.factory(application))
-            SoundboxRoot(viewModel = viewModel)
+            SoundboxRoot(
+                viewModel = viewModel,
+                requestedRoute = pendingRoute,
+                onRouteConsumed = { pendingRoute = null }
+            )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(EXTRA_INITIAL_ROUTE)?.let { route ->
+            pendingRoute = route
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AppLifecycleTracker.setMainForeground(true)
+    }
+
+    override fun onPause() {
+        AppLifecycleTracker.setMainForeground(false)
+        super.onPause()
+    }
+
+    companion object {
+        const val EXTRA_INITIAL_ROUTE = "extra_initial_route"
     }
 }
 
@@ -171,7 +207,11 @@ private val tabs = listOf(
 )
 
 @Composable
-private fun SoundboxRoot(viewModel: AppViewModel) {
+private fun SoundboxRoot(
+    viewModel: AppViewModel,
+    requestedRoute: String?,
+    onRouteConsumed: () -> Unit
+) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val bootstrapped by viewModel.bootstrapped.collectAsStateWithLifecycle()
     val listenerEnabled by viewModel.listenerEnabled.collectAsStateWithLifecycle()
@@ -180,6 +220,7 @@ private fun SoundboxRoot(viewModel: AppViewModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var installAllowed by remember { mutableStateOf(ApkInstaller.canInstall(context)) }
+    var fullScreenIntentAllowed by remember { mutableStateOf(PaymentPopupNotifier.canUseFullScreenIntent(context)) }
     var appUnlocked by remember { mutableStateOf(false) }
     var appLockError by remember { mutableStateOf<String?>(null) }
     var authPromptVisible by remember { mutableStateOf(false) }
@@ -216,6 +257,7 @@ private fun SoundboxRoot(viewModel: AppViewModel) {
                     viewModel.refreshPermissions()
                     viewModel.refreshSecurityAudit()
                     installAllowed = ApkInstaller.canInstall(context)
+                    fullScreenIntentAllowed = PaymentPopupNotifier.canUseFullScreenIntent(context)
                 }
                 Lifecycle.Event.ON_STOP -> {
                     if (settings.appLockEnabled && !authPromptVisible) {
@@ -336,6 +378,9 @@ private fun SoundboxRoot(viewModel: AppViewModel) {
                 else -> MainScaffold(
                     viewModel = viewModel,
                     installAllowed = installAllowed,
+                    fullScreenIntentAllowed = fullScreenIntentAllowed,
+                    requestedRoute = requestedRoute,
+                    onRouteConsumed = onRouteConsumed,
                     onMarkAppUnlocked = { appUnlocked = true }
                 )
             }
@@ -347,6 +392,9 @@ private fun SoundboxRoot(viewModel: AppViewModel) {
 private fun MainScaffold(
     viewModel: AppViewModel,
     installAllowed: Boolean,
+    fullScreenIntentAllowed: Boolean,
+    requestedRoute: String?,
+    onRouteConsumed: () -> Unit,
     onMarkAppUnlocked: () -> Unit
 ) {
     val navController = rememberNavController()
@@ -362,12 +410,20 @@ private fun MainScaffold(
     val savedFiles by viewModel.savedFiles.collectAsStateWithLifecycle()
     val securityAudit by viewModel.securityAudit.collectAsStateWithLifecycle()
     val startupWarnings by viewModel.startupWarnings.collectAsStateWithLifecycle()
+    val activePopup by viewModel.activePopup.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = context as? FragmentActivity
     val signerSha256 = remember { ApkVerifier.installedSignerSha256(context) }
 
     var verifiedBackupDialog by remember { mutableStateOf<EncryptedBackupSummary?>(null) }
     var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(requestedRoute) {
+        if (!requestedRoute.isNullOrBlank()) {
+            navController.go(requestedRoute)
+            onRouteConsumed()
+        }
+    }
 
     fun handleOpenSavedFile(file: SavedLocalFile) {
         if (file.name.endsWith(".enc", ignoreCase = true)) {
@@ -395,6 +451,7 @@ private fun MainScaffold(
     val currentRoute = backStackEntry?.destination?.route ?: "home"
     val showBar = tabs.any { it.route == currentRoute }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = OffWhiteBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -554,10 +611,18 @@ private fun MainScaffold(
                 AlertScreen(
                     settings = settings,
                     listenerEnabled = listenerEnabled,
+                    fullScreenIntentAllowed = fullScreenIntentAllowed,
                     onToggleAnnouncementSound = { enabled ->
                         viewModel.setAlertsEnabled(enabled)
                         viewModel.setMuted(!enabled)
                         viewModel.setMerchantEnabled(enabled)
+                    },
+                    onToggleFullScreenPopup = { viewModel.setFullScreenPopupEnabled(it) },
+                    onSelectPopupAutoDismiss = { viewModel.setPopupAutoDismiss(it) },
+                    onOpenFullScreenIntentSettings = {
+                        runCatching {
+                            context.startActivity(PaymentPopupNotifier.fullScreenIntentSettings(context))
+                        }
                     },
                     onVolumeChange = { viewModel.setAnnouncementVolume(it) },
                     onToggleUltraLoudMode = { viewModel.setUltraLoudMode(it) },
@@ -836,6 +901,26 @@ private fun MainScaffold(
             }
         }
         }
+    }
+
+    // Full-Screen Payment Received Pop-Up Overlay (triggers automatically on real incoming UPI payments)
+    AnimatedVisibility(
+        visible = activePopup != null && settings.fullScreenPopupEnabled,
+        enter = fadeIn() + scaleIn(initialScale = 0.94f),
+        exit = fadeOut()
+    ) {
+        activePopup?.let { event ->
+            PaymentReceivedPopup(
+                event = event,
+                autoDismissSeconds = settings.popupAutoDismiss.seconds,
+                onDismiss = { viewModel.dismissActivePopup() },
+                onViewHistory = {
+                    viewModel.dismissActivePopup()
+                    navController.go("history")
+                }
+            )
+        }
+    }
     }
 
     // Encrypted .enc backup verification dialog
