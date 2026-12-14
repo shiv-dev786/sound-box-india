@@ -84,7 +84,7 @@ jobs:
           echo "[Signing] Decoded release keystore successfully"
           echo "[Signing] Keystore path        : ${KEYSTORE_PATH}"
           echo "[Signing] Keystore type        : ${STORE_TYPE}"
-          echo "[Signing] Key alias            : ${SOUNDBOX_KEY_ALIAS}"
+          echo "[Signing] Key alias            : configured"
           echo "[Signing] Cert SHA-256         : ${EXPECTED_SHA256}"
           echo "store_file=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
           echo "store_type=${STORE_TYPE}" >> "$GITHUB_OUTPUT"
@@ -125,7 +125,7 @@ jobs:
           SOUNDBOX_KEY_ALIAS: ${{ secrets.SOUNDBOX_KEY_ALIAS }}
           SOUNDBOX_KEY_PASSWORD: ${{ secrets.SOUNDBOX_KEY_PASSWORD }}
         run: |
-          echo "[Signing] Building release APK with SOUNDBOX_KEYSTORE_PATH=${SOUNDBOX_KEYSTORE_PATH} (type=${SOUNDBOX_STORE_TYPE}, alias=${SOUNDBOX_KEY_ALIAS})"
+          echo "[Signing] Building release APK with configured release keystore (type=${SOUNDBOX_STORE_TYPE})"
           chmod +x gradlew
           ./gradlew clean assembleRelease --no-daemon --no-configuration-cache
 

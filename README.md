@@ -99,7 +99,7 @@ cd sound-box-india
 ./gradlew clean assembleRelease
 ```
 
-Release builds enable R8 code minification (`isMinifyEnabled = true`) and resource shrinking (`isShrinkResources = true`).
+Release builds use standard Gradle signing via `SOUNDBOX_*` GitHub Actions secrets (or a local git-ignored `keystore.properties`) without hardcoded credentials.
 
 ---
 
