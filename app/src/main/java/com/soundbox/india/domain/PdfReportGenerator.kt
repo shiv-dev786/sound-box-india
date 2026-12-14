@@ -28,6 +28,7 @@ object PdfReportGenerator {
     ): Result<Uri> = runCatching {
         val summary = Analytics.summary(transactions)
         val document = PdfDocument()
+        val pdfBytes = try {
         val pageWidth = 595
         val pageHeight = 842
 
@@ -147,11 +148,13 @@ object PdfReportGenerator {
 
         document.finishPage(page)
 
-        val pdfBytes = ByteArrayOutputStream().use { out ->
+        ByteArrayOutputStream().use { out ->
             document.writeTo(out)
             out.toByteArray()
         }
-        document.close()
+        } finally {
+            document.close()
+        }
 
         val fileName = "daily_report_${Formatters.dayKey(System.currentTimeMillis())}.pdf"
         val savedUri = LocalStorageManager.savePdfBytes(context, pdfBytes, fileName).getOrNull()

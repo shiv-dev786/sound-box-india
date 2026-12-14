@@ -210,9 +210,16 @@ object LocalStorageManager {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             context.contentResolver.delete(file.uri, null, null) > 0
         } else {
-            val dir = legacyDocsDir(context)
-            val target = File(dir, file.name)
-            if (target.exists()) target.delete() else false
+            val dir = legacyDocsDir(context).canonicalFile
+            val safeName = File(file.name).name
+            if (safeName.isBlank()) return@runCatching false
+            val target = File(dir, safeName).canonicalFile
+            val prefix = dir.path + File.separator
+            if (target.path.startsWith(prefix) && target.exists() && target.isFile) {
+                target.delete()
+            } else {
+                false
+            }
         }
     }.getOrDefault(false)
 

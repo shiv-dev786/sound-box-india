@@ -2,7 +2,7 @@
 
 <img src="./assets/app_icon.png" alt="Sound Box India App Icon" width="140" />
 
-# Sound Box India (Bharat Soundbox) — Offline UPI Soundbox App for Android
+# Sound Box India — Offline UPI Soundbox App for Android
 
 **Free, 100% Offline UPI Voice Alert & Payment Sound Box App for Indian Shopkeepers — Instant Hindi, English & Hinglish Audio Alerts, 300% Loud Mode, Printable NPCI UPI QR Standee & AES-256 Encrypted Local Storage.**
 
@@ -20,11 +20,11 @@
 
 ## What is Sound Box India?
 
-**Sound Box India** (also known as **Bharat Soundbox**) turns any Android smartphone into a fast, ultra-loud **UPI Soundbox App** and **Payment Sound Box** — with **zero monthly rental fees, zero login, zero cloud servers, and zero ads**.
+**Sound Box India** turns any Android smartphone into a fast, ultra-loud **UPI Soundbox App** and **Payment Sound Box** — with **zero monthly rental fees, zero login, zero cloud servers, and zero ads**.
 
 Whenever a customer pays via **Google Pay (GPay), PhonePe, Paytm, BHIM UPI, Amazon Pay, CRED, BharatPe, PhonePe Business, Paytm for Business, or major Indian Bank apps**, Sound Box India instantly reads the payment notification locally on your phone, announces the exact rupee amount aloud with **300% Loud Mode**, and logs every transaction in an encrypted local ledger.
 
-> **Search Topics:** Sound Box India · Bharat Soundbox · UPI Soundbox App · Payment Sound Box · UPI Voice Alert · QR Code Payment Alert · Android Soundbox APK · Hindi UPI Alert App · Offline Soundbox · Free Merchant Payment Announcer
+> **Search Topics:** Sound Box India · UPI Soundbox App · Payment Sound Box · UPI Voice Alert · QR Code Payment Alert · Android Soundbox APK · Hindi UPI Alert App · Offline Soundbox · Free Merchant Payment Announcer
 
 ---
 

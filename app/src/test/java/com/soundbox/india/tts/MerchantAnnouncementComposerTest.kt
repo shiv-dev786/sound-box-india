@@ -2,6 +2,9 @@ package com.soundbox.india.tts
 
 import com.soundbox.india.core.common.Formatters
 import com.soundbox.india.core.model.AmountFormat
+import com.soundbox.india.core.model.AnnouncementBlock
+import com.soundbox.india.core.model.AnnouncementPreset
+import com.soundbox.india.core.model.AppSettings
 import com.soundbox.india.core.model.Language
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -188,10 +191,78 @@ class MerchantAnnouncementComposerTest {
     }
 
     @Test
+    fun hinglishUsesDedicatedMerchantDefaultTemplate() {
+        assertEquals(
+            "Aapko 1,000 rupaye prapt hue hain.",
+            compose(amount = "1000", language = Language.HINGLISH, format = AmountFormat.INDIAN_GROUPED)
+        )
+        assertEquals(
+            "Sharma Store par 250 rupaye prapt hue hain.",
+            compose(amount = "250", language = Language.HINGLISH, shopName = "Sharma Store")
+        )
+    }
+
+    @Test
     fun otherLanguagesKeepLocalizedPhraseButRespectAmountFormat() {
         assertEquals(
-            "1,000 rupees aapke account mein receive hue hain",
-            compose(amount = "1000", language = Language.HINGLISH, format = AmountFormat.INDIAN_GROUPED)
+            "1,000${Language.MARATHI.spokenSuffix}",
+            compose(amount = "1000", language = Language.MARATHI, format = AmountFormat.INDIAN_GROUPED)
+        )
+    }
+
+    @Test
+    fun composeFromSettingsHonorsPresetAndCustomOrder() {
+        val base = AppSettings(
+            language = Language.HINDI,
+            shopName = "शर्मा स्टोर",
+            thankYouMessage = "धन्यवाद!",
+            amountFormat = AmountFormat.DIGITS
+        )
+
+        assertEquals(
+            "₹500 प्राप्त हुए, शर्मा स्टोर, धन्यवाद!",
+            MerchantAnnouncementComposer.composeFromSettings(
+                BigDecimal("500"),
+                base.copy(announcementPreset = AnnouncementPreset.PAYMENT_FIRST)
+            )
+        )
+
+        assertEquals(
+            "शर्मा स्टोर में ₹500 प्राप्त हुए, धन्यवाद!",
+            MerchantAnnouncementComposer.composeFromSettings(
+                BigDecimal("500"),
+                base.copy(announcementPreset = AnnouncementPreset.SHOP_FIRST)
+            )
+        )
+
+        assertEquals(
+            "₹500 प्राप्त हुए",
+            MerchantAnnouncementComposer.composeFromSettings(
+                BigDecimal("500"),
+                base.copy(announcementPreset = AnnouncementPreset.PAYMENT_ONLY)
+            )
+        )
+
+        assertEquals(
+            "₹500 प्राप्त हुए, PhonePe द्वारा, धन्यवाद!",
+            MerchantAnnouncementComposer.composeFromSettings(
+                BigDecimal("500"),
+                base.copy(
+                    announcementPreset = AnnouncementPreset.CUSTOM,
+                    customBlockOrder = listOf(
+                        AnnouncementBlock.AMOUNT,
+                        AnnouncementBlock.APP_NAME,
+                        AnnouncementBlock.THANK_YOU,
+                        AnnouncementBlock.SHOP_NAME
+                    ),
+                    enabledBlocks = setOf(
+                        AnnouncementBlock.AMOUNT,
+                        AnnouncementBlock.APP_NAME,
+                        AnnouncementBlock.THANK_YOU
+                    )
+                ),
+                appName = "PhonePe"
+            )
         )
     }
 

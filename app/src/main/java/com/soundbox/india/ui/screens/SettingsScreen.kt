@@ -8,10 +8,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
@@ -136,7 +136,7 @@ fun SettingsScreen(
                         (if (customAppsCount == 1) "" else "s"),
                     onClick = onOpenApps
                 ) {
-                    Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = TextSecondary)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = TextSecondary)
                 }
                 HorizontalDivider(color = GlassBorder)
                 SettingRow(
@@ -156,7 +156,7 @@ fun SettingsScreen(
                     subtitle = "Daily, weekly and monthly totals",
                     onClick = onOpenReports
                 ) {
-                    Icon(Icons.Filled.List, contentDescription = null, tint = ElectricBlue)
+                    Icon(Icons.AutoMirrored.Filled.List, contentDescription = null, tint = ElectricBlue)
                 }
                 HorizontalDivider(color = GlassBorder)
                 SettingRow(

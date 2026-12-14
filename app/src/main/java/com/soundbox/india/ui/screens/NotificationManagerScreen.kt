@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
@@ -141,7 +141,7 @@ fun NotificationManagerScreen(
         item {
             GlassCard(glow = ElectricBlue) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    NeonIconBadge(Icons.Filled.List, tint = ElectricBlue, size = 40.dp)
+                    NeonIconBadge(Icons.AutoMirrored.Filled.List, tint = ElectricBlue, size = 40.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(

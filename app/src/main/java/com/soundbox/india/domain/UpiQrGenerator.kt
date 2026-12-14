@@ -84,11 +84,14 @@ object UpiQrGenerator {
         val displayShop = shopName.trim().ifBlank { "Scan & Pay Here" }
         val qrBitmap = generateBitmap(cleanUpi, displayShop, 780) ?: return null
 
-        return runCatching {
-            val width = 1200
-            val height = 1650
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
+        var bitmap: Bitmap? = null
+        return try {
+            runCatching {
+                val width = 1200
+                val height = 1650
+                val standee = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                bitmap = standee
+                val canvas = Canvas(standee)
 
             // Crisp off-white outer print margin
             canvas.drawColor(Color.parseColor("#F4F7FB"))
@@ -181,13 +184,19 @@ object UpiQrGenerator {
             canvas.drawRoundRect(upiPillRect, 40f, 40f, pillBgPaint)
             canvas.drawRoundRect(upiPillRect, 40f, 40f, pillBorderPaint)
 
+            val upiLabel = "UPI ID: $cleanUpi"
+            val upiTextSize = when {
+                upiLabel.length > 42 -> 24f
+                upiLabel.length > 34 -> 28f
+                else -> 34f
+            }
             val upiTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#107C41")
-                textSize = 34f
+                textSize = upiTextSize
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
-            canvas.drawText("UPI ID: $cleanUpi", width / 2f, 1356f, upiTextPaint)
+            canvas.drawText(upiLabel, width / 2f, 1356f, upiTextPaint)
 
             // Supported UPI App Badges Row (GPay, PhonePe, Paytm, BHIM)
             val apps = listOf(
@@ -240,11 +249,13 @@ object UpiQrGenerator {
                 footerPaint
             )
 
-            val output = ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
-            bitmap.recycle()
+                val output = ByteArrayOutputStream()
+                standee.compress(Bitmap.CompressFormat.PNG, 100, output)
+                output.toByteArray()
+            }.getOrNull()
+        } finally {
+            bitmap?.recycle()
             qrBitmap.recycle()
-            output.toByteArray()
-        }.getOrNull()
+        }
     }
 }

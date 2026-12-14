@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "SoundboxLocal"
+rootProject.name = "SoundBoxIndia"
 include(":app")

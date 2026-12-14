@@ -206,8 +206,10 @@ class TtsEngine(context: Context) {
         }
         if (configured != null) return@withLock configured
 
-        // 300% Ultra-Loud Mode: temporarily save STREAM_MUSIC volume, raise hardware volume to
-        // 100% max, and attach LoudnessEnhancer (+2500 mB) to the TTS audio session.
+        // Safely ensure announcements are audible even when the phone's hardware media volume is
+        // turned down or muted. In 300% Ultra-Loud Mode we raise STREAM_MUSIC to max and attach
+        // LoudnessEnhancer (+2500 mB). In standard mode we raise STREAM_MUSIC only if it is below
+        // the user's chosen volumePercent, then always restore the original hardware volume.
         var previousMusicVolume: Int? = null
         var loudnessEnhancer: LoudnessEnhancer? = null
         val audioSessionId: Int? = if (ultraLoudMode) {
@@ -218,23 +220,26 @@ class TtsEngine(context: Context) {
             null
         }
 
-        val params = Bundle().apply {
-            putFloat(
-                TextToSpeech.Engine.KEY_PARAM_VOLUME,
-                if (ultraLoudMode) 1.0f else (volumePercent.coerceIn(0, 100) / 100f)
-            )
-            if (audioSessionId != null) {
-                putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, audioSessionId)
-            }
-        }
-
+        val clampedPercent = volumePercent.coerceIn(0, 100)
         val utteranceId = UUID.randomUUID().toString()
         activeUtteranceId.set(utteranceId)
 
         requestFocus()
-        if (ultraLoudMode) {
+        val effectiveParamVolume = if (ultraLoudMode) {
             previousMusicVolume = boostSystemVolumeToMax()
             loudnessEnhancer = attachLoudnessEnhancer(audioSessionId)
+            1.0f
+        } else {
+            val (savedVolume, paramVol) = ensureAudibleStandardVolume(clampedPercent)
+            previousMusicVolume = savedVolume
+            paramVol
+        }
+
+        val params = Bundle().apply {
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, effectiveParamVolume)
+            if (audioSessionId != null) {
+                putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, audioSessionId)
+            }
         }
         try {
             val completed = withTimeoutOrNull(UTTERANCE_TIMEOUT_MS) {
@@ -303,6 +308,26 @@ class TtsEngine(context: Context) {
             }
             abandonFocus()
         }
+    }
+
+    private fun ensureAudibleStandardVolume(volumePercent: Int): Pair<Int?, Float> {
+        if (volumePercent <= 0) return Pair(null, 0f)
+        val manager = audioManager ?: return Pair(null, volumePercent / 100f)
+        return runCatching {
+            val max = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            if (max <= 0) return@runCatching Pair(null, volumePercent / 100f)
+            val current = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val target = ((volumePercent / 100f) * max).toInt().coerceIn(1, max)
+            if (current < target) {
+                manager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                Pair(current, 1.0f)
+            } else {
+                val scaled = if (current > 0) (target.toFloat() / current.toFloat()).coerceIn(0.15f, 1.0f) else 1.0f
+                Pair(null, scaled)
+            }
+        }.onFailure { error ->
+            AppLog.warn("tts", "Could not adjust standard announcement volume", error)
+        }.getOrDefault(Pair(null, volumePercent / 100f))
     }
 
     private fun boostSystemVolumeToMax(): Int? {

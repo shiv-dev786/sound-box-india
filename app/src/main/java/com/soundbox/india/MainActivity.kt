@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.SystemBarStyle
@@ -35,15 +36,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,8 +63,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -132,6 +136,9 @@ import com.soundbox.india.ui.theme.SoundboxTheme
 import com.soundbox.india.update.ApkInstaller
 import com.soundbox.india.update.ApkVerifier
 import com.soundbox.india.update.UpdateState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : FragmentActivity() {
 
@@ -202,7 +209,13 @@ private data class Tab(
 private val tabs = listOf(
     Tab("home", "Home", "Home", Icons.Filled.Home, Icons.Outlined.Home),
     Tab("alerts", "Alert", "Alert", Icons.Filled.Notifications, Icons.Outlined.Notifications),
-    Tab("history", "History", "History", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
+    Tab(
+        "history",
+        "History",
+        "History",
+        Icons.AutoMirrored.Filled.ReceiptLong,
+        Icons.AutoMirrored.Outlined.ReceiptLong
+    ),
     Tab("privacy", "Privacy", "Privacy Settings", Icons.Filled.Shield, Icons.Outlined.Shield)
 )
 
@@ -221,14 +234,17 @@ private fun SoundboxRoot(
 
     var installAllowed by remember { mutableStateOf(ApkInstaller.canInstall(context)) }
     var fullScreenIntentAllowed by remember { mutableStateOf(PaymentPopupNotifier.canUseFullScreenIntent(context)) }
-    var appUnlocked by remember { mutableStateOf(false) }
+    var appUnlocked by rememberSaveable { mutableStateOf(false) }
     var appLockError by remember { mutableStateOf<String?>(null) }
     var authPromptVisible by remember { mutableStateOf(false) }
+    var lastAuthPromptMs by remember { mutableLongStateOf(0L) }
 
     fun triggerUnlock() {
         val host = activity ?: return
-        if (authPromptVisible) return
+        val now = SystemClock.elapsedRealtime()
+        if (authPromptVisible || now - lastAuthPromptMs < 500L) return
         authPromptVisible = true
+        lastAuthPromptMs = now
         appLockError = null
         AppLockHelper.authenticate(
             activity = host,
@@ -240,6 +256,39 @@ private fun SoundboxRoot(
             onError = { message ->
                 authPromptVisible = false
                 appLockError = message
+            }
+        )
+    }
+
+    fun requestEnableAppLock() {
+        val host = activity
+        if (host == null || !AppLockHelper.canAuthenticate(context)) {
+            Toast.makeText(
+                context,
+                AppLockHelper.NO_SCREEN_LOCK_MESSAGE,
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (authPromptVisible || now - lastAuthPromptMs < 500L) return
+        authPromptVisible = true
+        lastAuthPromptMs = now
+        AppLockHelper.authenticate(
+            activity = host,
+            title = "Unlock with Phone Screen Lock",
+            subtitle = "Confirm with your phone's Fingerprint, Face Unlock, or PIN",
+            onSuccess = {
+                authPromptVisible = false
+                appUnlocked = true
+                viewModel.setAppLockEnabled(true)
+                Toast.makeText(context, "Phone screen lock enabled ✓", Toast.LENGTH_SHORT).show()
+            },
+            onError = { message ->
+                authPromptVisible = false
+                if (message.isNotBlank()) {
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                }
             }
         )
     }
@@ -260,7 +309,8 @@ private fun SoundboxRoot(
                     fullScreenIntentAllowed = PaymentPopupNotifier.canUseFullScreenIntent(context)
                 }
                 Lifecycle.Event.ON_STOP -> {
-                    if (settings.appLockEnabled && !authPromptVisible) {
+                    val changingConfig = activity?.isChangingConfigurations == true
+                    if (settings.appLockEnabled && !authPromptVisible && !changingConfig) {
                         appUnlocked = false
                     }
                 }
@@ -381,7 +431,7 @@ private fun SoundboxRoot(
                     fullScreenIntentAllowed = fullScreenIntentAllowed,
                     requestedRoute = requestedRoute,
                     onRouteConsumed = onRouteConsumed,
-                    onMarkAppUnlocked = { appUnlocked = true }
+                    onRequestEnableAppLock = { requestEnableAppLock() }
                 )
             }
         }
@@ -395,9 +445,10 @@ private fun MainScaffold(
     fullScreenIntentAllowed: Boolean,
     requestedRoute: String?,
     onRouteConsumed: () -> Unit,
-    onMarkAppUnlocked: () -> Unit
+    onRequestEnableAppLock: () -> Unit
 ) {
     val navController = rememberNavController()
+    val scope = rememberCoroutineScope()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val staff by viewModel.staff.collectAsStateWithLifecycle()
@@ -412,7 +463,6 @@ private fun MainScaffold(
     val startupWarnings by viewModel.startupWarnings.collectAsStateWithLifecycle()
     val activePopup by viewModel.activePopup.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val activity = context as? FragmentActivity
     val signerSha256 = remember { ApkVerifier.installedSignerSha256(context) }
 
     var verifiedBackupDialog by remember { mutableStateOf<EncryptedBackupSummary?>(null) }
@@ -427,15 +477,19 @@ private fun MainScaffold(
 
     fun handleOpenSavedFile(file: SavedLocalFile) {
         if (file.name.endsWith(".enc", ignoreCase = true)) {
-            LocalStorageManager.verifyEncryptedBackup(context, file)
-                .onSuccess { summary -> verifiedBackupDialog = summary }
-                .onFailure {
-                    Toast.makeText(
-                        context,
-                        "Encrypted backup could not be verified on this device",
-                        Toast.LENGTH_LONG
-                    ).show()
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    LocalStorageManager.verifyEncryptedBackup(context, file)
                 }
+                result.onSuccess { summary -> verifiedBackupDialog = summary }
+                    .onFailure {
+                        Toast.makeText(
+                            context,
+                            "Encrypted backup could not be verified on this device",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+            }
         } else {
             openSavedLocalFile(context, file)
         }
@@ -578,31 +632,37 @@ private fun MainScaffold(
                     },
                     onSaveUpiId = { viewModel.setUpiId(it) },
                     onDownloadHighResQr = { upiId, shopName ->
-                        saveHighResQrStandee(
-                            context = context,
-                            upiId = upiId,
-                            shopName = shopName,
-                            shareAfterSave = false,
-                            onSaved = { viewModel.refreshSavedFiles() }
-                        )
+                        scope.launch {
+                            saveHighResQrStandee(
+                                context = context,
+                                upiId = upiId,
+                                shopName = shopName,
+                                shareAfterSave = false,
+                                onSaved = { viewModel.refreshSavedFiles() }
+                            )
+                        }
                     },
                     onShareQr = { upiId, shopName ->
-                        saveHighResQrStandee(
-                            context = context,
-                            upiId = upiId,
-                            shopName = shopName,
-                            shareAfterSave = true,
-                            onSaved = { viewModel.refreshSavedFiles() }
-                        )
+                        scope.launch {
+                            saveHighResQrStandee(
+                                context = context,
+                                upiId = upiId,
+                                shopName = shopName,
+                                shareAfterSave = true,
+                                onSaved = { viewModel.refreshSavedFiles() }
+                            )
+                        }
                     },
                     onDownloadTodayPdf = { todayList ->
-                        exportPdfReport(
-                            context = context,
-                            shopName = settings.shopName.ifBlank { settings.profileName },
-                            periodTitle = "Today's Collection",
-                            transactions = todayList,
-                            onSaved = { viewModel.refreshSavedFiles() }
-                        )
+                        scope.launch {
+                            exportPdfReport(
+                                context = context,
+                                shopName = settings.shopName.ifBlank { settings.profileName },
+                                periodTitle = "Today's Collection",
+                                transactions = todayList,
+                                onSaved = { viewModel.refreshSavedFiles() }
+                            )
+                        }
                     }
                 )
             }
@@ -655,20 +715,24 @@ private fun MainScaffold(
                     savedFiles = savedFiles,
                     onDelete = { viewModel.deleteTransaction(it) },
                     onShareCsv = { csv ->
-                        exportCsvReport(
-                            context = context,
-                            csv = csv,
-                            onSaved = { viewModel.refreshSavedFiles() }
-                        )
+                        scope.launch {
+                            exportCsvReport(
+                                context = context,
+                                csv = csv,
+                                onSaved = { viewModel.refreshSavedFiles() }
+                            )
+                        }
                     },
                     onExportPdf = { periodLabel, list ->
-                        exportPdfReport(
-                            context = context,
-                            shopName = settings.shopName.ifBlank { settings.profileName },
-                            periodTitle = periodLabel,
-                            transactions = list,
-                            onSaved = { viewModel.refreshSavedFiles() }
-                        )
+                        scope.launch {
+                            exportPdfReport(
+                                context = context,
+                                shopName = settings.shopName.ifBlank { settings.profileName },
+                                periodTitle = periodLabel,
+                                transactions = list,
+                                onSaved = { viewModel.refreshSavedFiles() }
+                            )
+                        }
                     },
                     onReplay = { viewModel.replayAnnouncement(it) },
                     onBackupNow = {
@@ -712,30 +776,7 @@ private fun MainScaffold(
                             viewModel.setAppLockEnabled(false)
                             Toast.makeText(context, "Phone screen lock disabled", Toast.LENGTH_SHORT).show()
                         } else {
-                            val host = activity
-                            if (host == null || !AppLockHelper.canAuthenticate(context)) {
-                                Toast.makeText(
-                                    context,
-                                    AppLockHelper.NO_SCREEN_LOCK_MESSAGE,
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            } else {
-                                AppLockHelper.authenticate(
-                                    activity = host,
-                                    title = "Unlock with Phone Screen Lock",
-                                    subtitle = "Confirm with your phone's Fingerprint, Face Unlock, or PIN",
-                                    onSuccess = {
-                                        onMarkAppUnlocked()
-                                        viewModel.setAppLockEnabled(true)
-                                        Toast.makeText(context, "Phone screen lock enabled ✓", Toast.LENGTH_SHORT).show()
-                                    },
-                                    onError = { message ->
-                                        if (message.isNotBlank()) {
-                                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                                        }
-                                    }
-                                )
-                            }
+                            onRequestEnableAppLock()
                         }
                     },
                     onClearTransactionHistory = { viewModel.clearTransactions() },
@@ -1062,14 +1103,16 @@ private fun NavHostController.go(route: String) {
     }
 }
 
-private fun exportPdfReport(
+private suspend fun exportPdfReport(
     context: Context,
     shopName: String,
     periodTitle: String,
     transactions: List<Transaction>,
     onSaved: () -> Unit = {}
 ) {
-    val result = PdfReportGenerator.generateReportPdf(context, shopName, periodTitle, transactions)
+    val result = withContext(Dispatchers.IO) {
+        PdfReportGenerator.generateReportPdf(context, shopName, periodTitle, transactions)
+    }
     result.onSuccess { uri ->
         onSaved()
         Toast.makeText(context, "Saved PDF to Documents/SoundBoxIndia", Toast.LENGTH_SHORT).show()
@@ -1090,12 +1133,14 @@ private fun exportPdfReport(
     }
 }
 
-private fun exportCsvReport(
+private suspend fun exportCsvReport(
     context: Context,
     csv: String,
     onSaved: () -> Unit = {}
 ) {
-    val saved = LocalStorageManager.saveCsvReport(context, csv)
+    val saved = withContext(Dispatchers.IO) {
+        LocalStorageManager.saveCsvReport(context, csv)
+    }
     saved.onSuccess { uri ->
         onSaved()
         Toast.makeText(context, "Saved CSV to Documents/SoundBoxIndia", Toast.LENGTH_SHORT).show()
@@ -1139,21 +1184,25 @@ private fun openSavedLocalFile(context: Context, file: SavedLocalFile) {
     }
 }
 
-private fun saveHighResQrStandee(
+private suspend fun saveHighResQrStandee(
     context: Context,
     upiId: String,
     shopName: String,
     shareAfterSave: Boolean,
     onSaved: () -> Unit = {}
 ) {
-    val pngBytes = UpiQrGenerator.generatePrintableStandeePng(upiId, shopName)
+    val pngBytes = withContext(Dispatchers.IO) {
+        UpiQrGenerator.generatePrintableStandeePng(upiId, shopName)
+    }
     if (pngBytes == null) {
         Toast.makeText(context, "Please enter a valid UPI ID first", Toast.LENGTH_SHORT).show()
         return
     }
     val safeShop = shopName.trim().replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').take(24)
     val fileName = if (safeShop.isNotBlank()) "QR_${safeShop}.png" else "SoundBox_Shop_QR.png"
-    val saved = LocalStorageManager.saveQrStandeePng(context, pngBytes, fileName)
+    val saved = withContext(Dispatchers.IO) {
+        LocalStorageManager.saveQrStandeePng(context, pngBytes, fileName)
+    }
     saved.onSuccess { uri ->
         onSaved()
         if (shareAfterSave) {
