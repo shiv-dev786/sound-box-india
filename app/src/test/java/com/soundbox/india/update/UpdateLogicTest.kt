@@ -40,6 +40,11 @@ class UpdateLogicTest {
                 "https://objects.githubusercontent.com/asset.apk"
             )
         )
+        assertTrue(
+            UpdateLogic.isAllowedHttpsUrl(
+                ApkInstaller.OFFICIAL_RELEASES_URL
+            )
+        )
         assertFalse(UpdateLogic.isAllowedHttpsUrl("http://api.github.com/x"))
         assertFalse(UpdateLogic.isAllowedHttpsUrl("https://evil.example.com/x.apk"))
         assertFalse(UpdateLogic.isAllowedHttpsUrl("https://github.com.evil.example/x"))

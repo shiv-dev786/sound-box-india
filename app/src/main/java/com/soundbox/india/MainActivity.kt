@@ -133,7 +133,6 @@ import com.soundbox.india.ui.theme.SaffronSoft
 import com.soundbox.india.ui.theme.SlatePrimary
 import com.soundbox.india.ui.theme.SlateSecondary
 import com.soundbox.india.ui.theme.SoundboxTheme
-import com.soundbox.india.update.ApkInstaller
 import com.soundbox.india.update.ApkVerifier
 import com.soundbox.india.update.UpdateState
 import kotlinx.coroutines.Dispatchers
@@ -232,7 +231,6 @@ private fun SoundboxRoot(
     val activity = context as? FragmentActivity
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var installAllowed by remember { mutableStateOf(ApkInstaller.canInstall(context)) }
     var fullScreenIntentAllowed by remember { mutableStateOf(PaymentPopupNotifier.canUseFullScreenIntent(context)) }
     var appUnlocked by rememberSaveable { mutableStateOf(false) }
     var appLockError by remember { mutableStateOf<String?>(null) }
@@ -305,7 +303,6 @@ private fun SoundboxRoot(
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.refreshPermissions()
                     viewModel.refreshSecurityAudit()
-                    installAllowed = ApkInstaller.canInstall(context)
                     fullScreenIntentAllowed = PaymentPopupNotifier.canUseFullScreenIntent(context)
                 }
                 Lifecycle.Event.ON_STOP -> {
@@ -427,7 +424,6 @@ private fun SoundboxRoot(
 
                 else -> MainScaffold(
                     viewModel = viewModel,
-                    installAllowed = installAllowed,
                     fullScreenIntentAllowed = fullScreenIntentAllowed,
                     requestedRoute = requestedRoute,
                     onRouteConsumed = onRouteConsumed,
@@ -441,7 +437,6 @@ private fun SoundboxRoot(
 @Composable
 private fun MainScaffold(
     viewModel: AppViewModel,
-    installAllowed: Boolean,
     fullScreenIntentAllowed: Boolean,
     requestedRoute: String?,
     onRouteConsumed: () -> Unit,
@@ -810,8 +805,7 @@ private fun MainScaffold(
                         dismissedUpdateTag = null
                         viewModel.checkForUpdates()
                     },
-                    onDownloadUpdate = { viewModel.downloadUpdate() },
-                    onInstallUpdate = { viewModel.installUpdate() },
+                    onOpenReleasesPage = { viewModel.openOfficialReleasesPage() },
                     onShareApp = {
                         shareText(
                             context,
@@ -921,12 +915,9 @@ private fun MainScaffold(
                 Box(Modifier.fillMaxSize().statusBarsPadding()) {
                     UpdateScreen(
                         state = updateState,
-                        installAllowed = installAllowed,
                         onBack = { navController.popBackStack() },
                         onCheck = { viewModel.checkForUpdates() },
-                        onDownload = { viewModel.downloadUpdate() },
-                        onInstall = { viewModel.installUpdate() },
-                        onOpenInstallSettings = { viewModel.openInstallPermissionSettings() },
+                        onOpenReleasesPage = { viewModel.openOfficialReleasesPage() },
                         onDismiss = { viewModel.dismissUpdate() }
                     )
                 }
@@ -1074,10 +1065,10 @@ private fun MainScaffold(
                     )
                     Spacer(Modifier.height(4.dp))
                     SaffronButton(
-                        text = "Download & Install",
+                        text = "Download Update in Browser",
                         onClick = {
                             dismissedUpdateTag = availableUpdate.release.versionName
-                            viewModel.downloadUpdate()
+                            viewModel.openOfficialReleasesPage()
                         },
                         modifier = Modifier
                             .fillMaxWidth()

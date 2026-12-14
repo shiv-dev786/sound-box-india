@@ -1,5 +1,11 @@
-# Keep line numbers, annotations, signatures, and inner classes for clean release diagnostics.
--keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
+# Keep line numbers, annotations, signatures, exceptions, parameter names, and inner classes
+# for transparent, Play Protect-friendly release builds and clean crash diagnostics.
+-keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod,Exceptions
+-keepparameternames
+
+# Preserve readable class and member names within Sound Box India's own package while allowing
+# R8 to shrink unused code and resources cleanly (no deceptive renaming or repackaging).
+-keepnames class com.soundbox.india.** { *; }
 
 # Core Android entry points (Application, Activity, Services, BroadcastReceivers)
 -keep public class com.soundbox.india.SoundboxApp { *; }

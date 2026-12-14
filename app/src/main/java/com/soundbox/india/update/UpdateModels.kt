@@ -1,12 +1,12 @@
 package com.soundbox.india.update
 
-/** Metadata for one published APK release, parsed from the GitHub Releases endpoint. */
+/** Metadata for one published release, parsed from the public GitHub Releases endpoint. */
 data class ReleaseInfo(
     val versionCode: Int,
     val versionName: String,
     val notes: String,
+    val releasePageUrl: String,
     val apkName: String,
-    val apkUrl: String,
     val apkSize: Long,
     val sha256: String?
 )
@@ -25,23 +25,6 @@ sealed interface UpdateState {
     data class Available(
         val release: ReleaseInfo,
         val installedVersionCode: Int
-    ) : UpdateState
-
-    data class Downloading(
-        val release: ReleaseInfo,
-        val bytes: Long,
-        val total: Long
-    ) : UpdateState {
-        val progress: Float
-            get() = if (total <= 0) 0f else (bytes.toFloat() / total).coerceIn(0f, 1f)
-    }
-
-    data class Verifying(val release: ReleaseInfo) : UpdateState
-
-    data class ReadyToInstall(
-        val release: ReleaseInfo,
-        val apkPath: String,
-        val signerSha256: String
     ) : UpdateState
 
     data class Failed(

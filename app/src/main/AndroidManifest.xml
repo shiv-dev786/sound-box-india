@@ -19,10 +19,6 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:mimeType="application/vnd.android.package-archive" />
-        </intent>
     </queries>
 
     <application
@@ -88,7 +84,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Serves the verified update APK and local files to system handlers; not exported. -->
+        <!-- Serves locally exported PDF/CSV reports and QR standees to system share/view handlers; not exported. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

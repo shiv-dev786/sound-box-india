@@ -19,8 +19,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,7 +37,6 @@ import com.soundbox.india.ui.components.GlassCard
 import com.soundbox.india.ui.components.NeonButton
 import com.soundbox.india.ui.components.NeonHeader
 import com.soundbox.india.ui.components.NeonOutlineButton
-import com.soundbox.india.ui.components.NeonProgress
 import com.soundbox.india.ui.theme.ElectricBlue
 import com.soundbox.india.ui.theme.ErrorPink
 import com.soundbox.india.ui.theme.NeonCyan
@@ -50,12 +50,9 @@ import com.soundbox.india.update.UpdateState
 @Composable
 fun UpdateScreen(
     state: UpdateState,
-    installAllowed: Boolean,
     onBack: () -> Unit,
     onCheck: () -> Unit,
-    onDownload: () -> Unit,
-    onInstall: () -> Unit,
-    onOpenInstallSettings: () -> Unit,
+    onOpenReleasesPage: () -> Unit,
     onDismiss: () -> Unit
 ) {
     LazyColumn(
@@ -97,7 +94,7 @@ fun UpdateScreen(
                 when (current) {
                     UpdateState.Idle -> StatusCard(
                         title = "App Updates",
-                        detail = "Check if a newer version of Sound Box India is available.",
+                        detail = "Check if a newer version of Sound Box India is available on the official GitHub Releases page.",
                         accent = NeonCyan
                     ) {
                         NeonButton(
@@ -108,16 +105,26 @@ fun UpdateScreen(
                                 .fillMaxWidth()
                                 .testTag("update_screen_check_button")
                         )
+                        Spacer(Modifier.height(8.dp))
+                        NeonOutlineButton(
+                            text = "Open Official Releases Page",
+                            onClick = onOpenReleasesPage,
+                            icon = Icons.Filled.Download,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("update_screen_open_releases_button")
+                        )
                     }
 
                     UpdateState.NotConfigured -> StatusCard(
-                        title = "Updates unavailable",
-                        detail = "Unable to check right now. Please try again later.",
+                        title = "Updates",
+                        detail = "Open the official GitHub Releases page in your browser to download the latest version.",
                         accent = WarningAmber
                     ) {
-                        NeonOutlineButton(
-                            text = "Check Again",
-                            onClick = onCheck,
+                        NeonButton(
+                            text = "Open Official Releases Page",
+                            onClick = onOpenReleasesPage,
+                            icon = Icons.Filled.Download,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -145,9 +152,9 @@ fun UpdateScreen(
                     is UpdateState.Available -> StatusCard(
                         title = "New Update Available! (v${current.release.versionName})",
                         detail = if (current.release.apkSize > 0L) {
-                            "Download size: ${UpdateLogic.formatBytes(current.release.apkSize)}"
+                            "Download size: ${UpdateLogic.formatBytes(current.release.apkSize)} • Opens official GitHub Releases in browser"
                         } else {
-                            "A new version of Sound Box India is ready to download."
+                            "A new version of Sound Box India is ready to download from the official GitHub Releases page."
                         },
                         accent = ElectricBlue
                     ) {
@@ -156,69 +163,16 @@ fun UpdateScreen(
                             Spacer(Modifier.height(12.dp))
                         }
                         NeonButton(
-                            text = "Download & Install Update",
-                            onClick = onDownload,
+                            text = "Download Update in Browser",
+                            onClick = onOpenReleasesPage,
+                            icon = Icons.Filled.Download,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("update_screen_download_button")
                         )
-                    }
-
-                    is UpdateState.Downloading -> StatusCard(
-                        title = "Downloading update…",
-                        detail = if (current.total > 0L) {
-                            "${UpdateLogic.formatBytes(current.bytes)} of ${UpdateLogic.formatBytes(current.total)}"
-                        } else {
-                            "Downloading the latest Sound Box India update…"
-                        },
-                        accent = NeonCyan
-                    ) {
-                        NeonProgress(progress = current.progress)
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "${(current.progress * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = NeonCyan
-                        )
-                    }
-
-                    is UpdateState.Verifying -> StatusCard(
-                        title = "Preparing update…",
-                        detail = "Checking update integrity before opening the installer.",
-                        accent = ElectricBlue,
-                        busy = true
-                    ) {}
-
-                    is UpdateState.ReadyToInstall -> StatusCard(
-                        title = "Update Ready to Install",
-                        detail = "Sound Box India v${current.release.versionName} is ready.",
-                        accent = SuccessMint,
-                        icon = true
-                    ) {
-                        if (!installAllowed) {
-                            Text(
-                                text = "Allow app installs in Android Settings if prompted, or continue below.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = WarningAmber
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            NeonOutlineButton(
-                                text = "Install Settings",
-                                onClick = onOpenInstallSettings,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Spacer(Modifier.height(8.dp))
-                        }
-                        NeonButton(
-                            text = "Download & Install Update",
-                            onClick = onInstall,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("update_screen_install_button")
-                        )
                         Spacer(Modifier.height(8.dp))
                         NeonOutlineButton(
-                            text = "Dismiss",
+                            text = "Later",
                             onClick = onDismiss,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -237,6 +191,13 @@ fun UpdateScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         NeonOutlineButton(
+                            text = "Open Official Releases Page",
+                            onClick = onOpenReleasesPage,
+                            icon = Icons.Filled.Download,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        NeonOutlineButton(
                             text = "Dismiss",
                             onClick = onDismiss,
                             modifier = Modifier.fillMaxWidth()
@@ -249,10 +210,10 @@ fun UpdateScreen(
         item {
             GlassCard(glow = ElectricBlue, contentPadding = 14.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Warning, contentDescription = null, tint = WarningAmber)
+                    Icon(Icons.Filled.Shield, contentDescription = null, tint = SuccessMint)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "Updates are never installed silently. Android always asks for your confirmation, and no payment or shop data is ever sent.",
+                        text = "Play Protect-safe updates: this app never requests install permissions or sideloads APKs in the background. Updates open directly in your browser from the official GitHub Releases page.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )

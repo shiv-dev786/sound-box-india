@@ -69,25 +69,9 @@ jobs:
             echo "signing_mode=release" >> "$GITHUB_OUTPUT"
             echo "store_file=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
             echo "store_type=${STORE_TYPE}" >> "$GITHUB_OUTPUT"
-          elif [ -f debug.keystore.base64 ]; then
-            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not configured; signing with repository debug keystore. Add ANDROID_KEYSTORE_BASE64 and SOUNDBOX_* secrets for persistent release signing."
-            KEYSTORE_PATH="${RUNNER_TEMP}/debug.keystore"
-            tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > "$KEYSTORE_PATH"
-            chmod 600 "$KEYSTORE_PATH"
-            KEYSTORE_INFO=$(keytool -list -keystore "$KEYSTORE_PATH" -storepass android -alias androiddebugkey)
-            DETECTED_TYPE=$(printf '%s\n' "$KEYSTORE_INFO" | awk -F': ' '/Keystore type:/ {print $2; exit}')
-            STORE_TYPE="${DETECTED_TYPE:-PKCS12}"
-            echo "signing_mode=repo-debug" >> "$GITHUB_OUTPUT"
-            echo "store_file=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
-            echo "store_type=${STORE_TYPE}" >> "$GITHUB_OUTPUT"
-            {
-              echo "FALLBACK_STORE_PASSWORD=android"
-              echo "FALLBACK_KEY_ALIAS=androiddebugkey"
-              echo "FALLBACK_KEY_PASSWORD=android"
-            } >> "$GITHUB_ENV"
           else
-            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not configured; generating a temporary CI signing keystore so this build succeeds. Configure ANDROID_KEYSTORE_BASE64, SOUNDBOX_STORE_PASSWORD, SOUNDBOX_KEY_ALIAS, and SOUNDBOX_KEY_PASSWORD in Settings > Secrets and variables > Actions for persistent update signing."
-            KEYSTORE_PATH="${RUNNER_TEMP}/ci-fallback.keystore"
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not configured in GitHub Secrets. Building with a non-debug CI test keystore for verification only; GitHub Release publication is skipped until ANDROID_KEYSTORE_BASE64, SOUNDBOX_STORE_PASSWORD, SOUNDBOX_KEY_ALIAS, and SOUNDBOX_KEY_PASSWORD are configured in Settings > Secrets and variables > Actions."
+            KEYSTORE_PATH="${RUNNER_TEMP}/ci-verify.keystore"
             EPHEMERAL_PASS=$(openssl rand -hex 24)
             echo "::add-mask::${EPHEMERAL_PASS}"
             keytool -genkeypair -v \
@@ -99,9 +83,9 @@ jobs:
               -validity 10000 \
               -storepass "$EPHEMERAL_PASS" \
               -keypass "$EPHEMERAL_PASS" \
-              -dname "CN=Sound Box India CI, O=Sound Box India, C=IN"
+              -dname "CN=Sound Box India CI Verification, O=Sound Box India, C=IN"
             chmod 600 "$KEYSTORE_PATH"
-            echo "signing_mode=ephemeral-ci" >> "$GITHUB_OUTPUT"
+            echo "signing_mode=ci-verify-only" >> "$GITHUB_OUTPUT"
             echo "store_file=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
             echo "store_type=PKCS12" >> "$GITHUB_OUTPUT"
             {
@@ -161,15 +145,26 @@ jobs:
             exit 1
           fi
           echo "Verifying APK signature with $APKSIGNER..."
-          "$APKSIGNER" verify --verbose --print-certs "$APK_TARGET"
+          VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK_TARGET")
+          printf '%s\n' "$VERIFY_OUT"
+          if printf '%s\n' "$VERIFY_OUT" | grep -q "CN=Android Debug"; then
+            echo "::error::Refusing to publish an APK signed with Android Debug certificate (triggers Google Play Protect)."
+            exit 1
+          fi
           AAPT2=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$AAPT2" ]; then
-            BADGING=$("$AAPT2" dump badging "$APK_TARGET" | head -n 5)
-            echo "$BADGING"
+            BADGING=$("$AAPT2" dump badging "$APK_TARGET")
+            printf '%s\n' "$BADGING" | head -n 5
             if ! printf '%s\n' "$BADGING" | grep -q "name='com.soundbox.india'"; then
               echo "Error: Release APK package name does not match com.soundbox.india"
               exit 1
             fi
+            for FORBIDDEN in REQUEST_INSTALL_PACKAGES READ_SMS RECEIVE_SMS QUERY_ALL_PACKAGES MANAGE_EXTERNAL_STORAGE; do
+              if printf '%s\n' "$BADGING" | grep -q "$FORBIDDEN"; then
+                echo "::error::Forbidden Play Protect-flagged permission found in APK manifest: $FORBIDDEN"
+                exit 1
+              fi
+            done
           fi
           (cd dist && sha256sum "${{ steps.meta.outputs.apk_name }}" > "${{ steps.meta.outputs.apk_name }}.sha256")
           echo "Prepared verified signed APK: ${APK_SOURCE} -> ${APK_TARGET}"
@@ -188,10 +183,12 @@ jobs:
 
       - name: Publish GitHub Release
         if: >-
-          github.ref == 'refs/heads/main' ||
-          startsWith(github.ref, 'refs/tags/v') ||
-          github.event_name == 'release' ||
-          (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+          steps.signing.outputs.signing_mode == 'release' && (
+            github.ref == 'refs/heads/main' ||
+            startsWith(github.ref, 'refs/tags/v') ||
+            github.event_name == 'release' ||
+            (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+          )
         uses: softprops/action-gh-release@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -225,7 +222,6 @@ jobs:
         if: always()
         run: |
           rm -f "${RUNNER_TEMP}/release.keystore" \
-                "${RUNNER_TEMP}/debug.keystore" \
-                "${RUNNER_TEMP}/ci-fallback.keystore" \
+                "${RUNNER_TEMP}/ci-verify.keystore" \
                 release.keystore \
                 keystore.properties

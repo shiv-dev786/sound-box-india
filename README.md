@@ -64,8 +64,8 @@ Whenever a customer pays via **Google Pay (GPay), PhonePe, Paytm, BHIM UPI, Amaz
 - **Optional Native Phone Screen Lock:** Turn on **Unlock with Phone Screen Lock** in Privacy Settings to use your phone's built-in **Fingerprint, Face Unlock, or Device PIN/Pattern** (`BiometricPrompt`) — no separate app password is ever created or stored.
 
 ### 5. Play Protect-Safe Permissions & In-App Updates
-- **Minimal Permissions:** Uses `NotificationListenerService` solely to detect incoming UPI payment notifications locally. Does **NOT** request `READ_SMS`, `RECEIVE_SMS`, `QUERY_ALL_PACKAGES`, or `MANAGE_EXTERNAL_STORAGE`.
-- **Clean In-App Update Checker:** Check for new releases right inside **Privacy Settings -> Check for Updates**, linked directly to this repository's **GitHub Releases** page with one-tap APK download and install.
+- **Minimal Permissions:** Uses `NotificationListenerService` solely to detect incoming UPI payment notifications locally. Does **NOT** request `REQUEST_INSTALL_PACKAGES`, `READ_SMS`, `RECEIVE_SMS`, `QUERY_ALL_PACKAGES`, or `MANAGE_EXTERNAL_STORAGE`.
+- **Play Protect-Safe Update Checker:** Check for new releases right inside **Privacy Settings -> Check for Updates**, which opens the official **GitHub Releases** page (`https://github.com/shiv-dev786/sound-box-india/releases/latest`) directly in your browser/download manager.
 
 ---
 

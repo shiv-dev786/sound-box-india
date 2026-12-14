@@ -1,8 +1,6 @@
 package com.soundbox.india.ui.screens
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
@@ -28,12 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Refresh
@@ -68,7 +64,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import com.soundbox.india.BuildConfig
 import com.soundbox.india.R
 import com.soundbox.india.core.model.AppSettings
@@ -78,13 +73,11 @@ import com.soundbox.india.ui.components.ConfirmDialog
 import com.soundbox.india.ui.components.GlassCard
 import com.soundbox.india.ui.components.NeonButton
 import com.soundbox.india.ui.components.NeonOutlineButton
-import com.soundbox.india.ui.components.NeonProgress
 import com.soundbox.india.ui.components.NeonSwitch
 import com.soundbox.india.ui.components.SaffronButton
 import com.soundbox.india.ui.components.SavedFilesSection
 import com.soundbox.india.ui.components.SectionLabel
 import com.soundbox.india.ui.components.SettingRow
-import com.soundbox.india.update.UpdateLogic
 import com.soundbox.india.update.UpdateState
 import com.soundbox.india.ui.theme.CardBorder
 import com.soundbox.india.ui.theme.CardWhite
@@ -124,8 +117,7 @@ fun PrivacyScreen(
     onOpenSavedFile: (SavedLocalFile) -> Unit,
     onDeleteSavedFile: (SavedLocalFile) -> Unit,
     onCheckForUpdates: () -> Unit,
-    onDownloadUpdate: () -> Unit,
-    onInstallUpdate: () -> Unit,
+    onOpenReleasesPage: () -> Unit,
     onShareApp: () -> Unit
 ) {
     val context = LocalContext.current
@@ -133,13 +125,6 @@ fun PrivacyScreen(
     var confirmClearAlerts by remember { mutableStateOf(false) }
     var showPolicyDialog by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
-
-    val cameraGranted = ContextCompat.checkSelfPermission(
-        context, Manifest.permission.CAMERA
-    ) == PackageManager.PERMISSION_GRANTED
-    val micGranted = ContextCompat.checkSelfPermission(
-        context, Manifest.permission.RECORD_AUDIO
-    ) == PackageManager.PERMISSION_GRANTED
 
     fun openAppDetailsSettings() {
         runCatching {
@@ -530,35 +515,17 @@ fun PrivacyScreen(
                 GlassCard(contentPadding = 16.dp) {
                     PermissionStatusRow(
                         icon = Icons.Filled.Notifications,
-                        title = "Notifications",
-                        subtitle = "For payment sound alerts (primary permission)",
+                        title = "Notification Access",
+                        subtitle = "Primary permission — locally reads incoming UPI payment alerts",
                         allowed = listenerEnabled,
                         onClick = onOpenListenerSettings,
                         testTag = "perm_notifications_row"
                     )
                     HorizontalDivider(color = CardBorder)
                     PermissionStatusRow(
-                        icon = Icons.Filled.CameraAlt,
-                        title = "Camera",
-                        subtitle = "For QR code scanning (optional)",
-                        allowed = cameraGranted,
-                        onClick = ::openAppDetailsSettings,
-                        testTag = "perm_camera_row"
-                    )
-                    HorizontalDivider(color = CardBorder)
-                    PermissionStatusRow(
-                        icon = Icons.Filled.Mic,
-                        title = "Microphone",
-                        subtitle = "Optional",
-                        allowed = micGranted,
-                        onClick = ::openAppDetailsSettings,
-                        testTag = "perm_mic_row"
-                    )
-                    HorizontalDivider(color = CardBorder)
-                    PermissionStatusRow(
                         icon = Icons.Filled.Storage,
-                        title = "Storage",
-                        subtitle = "Scoped folder: Documents/SoundBoxIndia/ (no restricted permissions)",
+                        title = "Scoped Local Storage",
+                        subtitle = "Documents/SoundBoxIndia/ — zero SMS or broad storage permissions",
                         allowed = true,
                         onClick = ::openAppDetailsSettings,
                         testTag = "perm_storage_row"
@@ -567,15 +534,14 @@ fun PrivacyScreen(
             }
         }
 
-        // APP UPDATES Section (Clean UI, zero raw URLs or code)
+        // APP UPDATES Section (Play Protect-safe browser release download)
         item(key = "privacy_app_updates") {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 SectionLabel("App Updates", modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
                 AppUpdateCard(
                     updateState = updateState,
                     onCheck = onCheckForUpdates,
-                    onDownload = onDownloadUpdate,
-                    onInstall = onInstallUpdate
+                    onOpenReleasesPage = onOpenReleasesPage
                 )
             }
         }
@@ -812,8 +778,7 @@ private fun PermissionStatusRow(
 private fun AppUpdateCard(
     updateState: UpdateState,
     onCheck: () -> Unit,
-    onDownload: () -> Unit,
-    onInstall: () -> Unit
+    onOpenReleasesPage: () -> Unit
 ) {
     GlassCard(contentPadding = 16.dp) {
         Row(
@@ -964,81 +929,12 @@ private fun AppUpdateCard(
                 }
                 Spacer(Modifier.height(10.dp))
                 SaffronButton(
-                    text = "Download & Install",
-                    onClick = onDownload,
+                    text = "Download Update in Browser",
+                    onClick = onOpenReleasesPage,
                     icon = Icons.Filled.Download,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("download_install_update_button")
-                )
-            }
-
-            is UpdateState.Downloading -> {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Downloading v${updateState.release.versionName}...",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = SlatePrimary
-                        )
-                        Text(
-                            text = "${UpdateLogic.formatBytes(updateState.bytes)} / ${UpdateLogic.formatBytes(updateState.total)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SlateSecondary
-                        )
-                    }
-                    NeonProgress(progress = updateState.progress)
-                }
-            }
-
-            is UpdateState.Verifying -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    CircularProgressIndicator(
-                        color = EmeraldGreen,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "Preparing update...",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = SlateSecondary
-                    )
-                }
-            }
-
-            is UpdateState.ReadyToInstall -> {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = EmeraldSoft,
-                    border = BorderStroke(1.dp, EmeraldBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Update v${updateState.release.versionName} downloaded and ready to install.",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = EmeraldGreen,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                SaffronButton(
-                    text = "Install Update Now",
-                    onClick = onInstall,
-                    icon = Icons.Filled.SystemUpdate,
-                    modifier = Modifier.fillMaxWidth()
                 )
             }
 
@@ -1059,9 +955,9 @@ private fun AppUpdateCard(
                 }
                 Spacer(Modifier.height(10.dp))
                 NeonOutlineButton(
-                    text = "Try Again",
-                    onClick = if (updateState.release != null) onDownload else onCheck,
-                    icon = Icons.Filled.Refresh,
+                    text = "Open Official Releases Page",
+                    onClick = onOpenReleasesPage,
+                    icon = Icons.Filled.Download,
                     modifier = Modifier.fillMaxWidth()
                 )
             }

@@ -491,11 +491,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkForUpdates() = container.updates.check()
 
-    fun downloadUpdate() = container.updates.download()
-
-    fun installUpdate() = container.updates.install()
-
-    fun openInstallPermissionSettings() = container.updates.openInstallPermissionSettings()
+    fun openOfficialReleasesPage() = container.updates.openOfficialReleasesPage()
 
     fun dismissUpdate() = container.updates.dismiss()
 

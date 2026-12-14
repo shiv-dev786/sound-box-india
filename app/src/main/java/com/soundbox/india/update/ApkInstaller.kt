@@ -2,65 +2,28 @@ package com.soundbox.india.update
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
-import androidx.core.content.FileProvider
 import androidx.core.net.toUri
-import java.io.File
 
 /**
- * Hands a downloaded APK directly to Android's official package installer via [FileProvider],
- * falling back cleanly to the HTTPS release link only if the system cannot open the installer.
+ * Play Protect-safe update opener.
+ *
+ * Never requests `REQUEST_INSTALL_PACKAGES`, never opens `ACTION_MANAGE_UNKNOWN_APP_SOURCES`,
+ * and never invokes package-archive sideload intents from inside the app. Instead, it hands
+ * the verified official GitHub Releases HTTPS URL directly to the user's browser/download manager.
  */
 object ApkInstaller {
 
-    private const val APK_MIME = "application/vnd.android.package-archive"
+    const val OFFICIAL_RELEASES_URL =
+        "https://github.com/shiv-dev786/sound-box-india/releases/latest"
 
-    fun canInstall(context: Context): Boolean =
-        runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
-
-    fun unknownSourcesIntent(context: Context): Intent =
-        Intent(
-            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-            "package:${context.packageName}".toUri()
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
-    fun install(context: Context, apk: File, fallbackUrl: String? = null): Result<Unit> = runCatching {
-        if (!apk.isFile) {
-            throw UpdateException("Update file is no longer available. Please download again.")
-        }
-        val uri: Uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            apk
-        )
-        val intent = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, APK_MIME)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-
-        val launchedInstaller = runCatching {
-            if (intent.resolveActivity(context.packageManager) != null) {
-                context.startActivity(intent)
-                true
-            } else {
-                false
-            }
-        }.getOrDefault(false)
-
-        if (!launchedInstaller) {
-            if (!fallbackUrl.isNullOrBlank() && UpdateLogic.isAllowedHttpsUrl(fallbackUrl)) {
-                openDownloadInBrowser(context, fallbackUrl).getOrThrow()
-            } else {
-                throw UpdateException("Please allow installation from this device to continue.")
-            }
-        }
-    }
-
-    fun openDownloadInBrowser(context: Context, httpsUrl: String): Result<Unit> = runCatching {
-        if (!UpdateLogic.isAllowedHttpsUrl(httpsUrl)) {
-            throw UpdateException("Unable to open update right now.")
-        }
-        val browserIntent = Intent(Intent.ACTION_VIEW, httpsUrl.toUri())
+    fun openReleasesPage(
+        context: Context,
+        httpsUrl: String = OFFICIAL_RELEASES_URL
+    ): Result<Unit> = runCatching {
+        val targetUrl = httpsUrl.trim().takeIf { UpdateLogic.isAllowedHttpsUrl(it) }
+            ?: OFFICIAL_RELEASES_URL
+        val browserIntent = Intent(Intent.ACTION_VIEW, targetUrl.toUri())
+            .addCategory(Intent.CATEGORY_BROWSABLE)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(browserIntent)
     }
