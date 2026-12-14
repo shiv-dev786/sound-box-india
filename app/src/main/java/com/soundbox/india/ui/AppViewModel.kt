@@ -1,0 +1,530 @@
+package com.soundbox.india.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.soundbox.india.SoundboxApp
+import com.soundbox.india.core.common.AppLog
+import com.soundbox.india.core.model.AmountFormat
+import com.soundbox.india.core.model.AnnouncementBlock
+import com.soundbox.india.core.model.AnnouncementPreset
+import com.soundbox.india.core.model.AppSettings
+import com.soundbox.india.core.model.CustomUpiApp
+import com.soundbox.india.core.model.Language
+import com.soundbox.india.core.model.PaymentPopupEvent
+import com.soundbox.india.core.model.PopupAutoDismiss
+import com.soundbox.india.core.model.StaffMember
+import com.soundbox.india.core.model.Transaction
+import com.soundbox.india.core.model.VoiceGender
+import com.soundbox.india.core.security.DeviceSecurityAuditor
+import com.soundbox.india.core.security.SecurityAuditReport
+import com.soundbox.india.data.LocalStorageManager
+import com.soundbox.india.data.SavedLocalFile
+import com.soundbox.india.data.db.SoundboxDatabase
+import com.soundbox.india.detection.MonitorController
+import com.soundbox.india.detection.PaymentNotificationListener
+import com.soundbox.india.detection.SmsReceiverController
+import com.soundbox.india.tts.MerchantAnnouncementComposer
+import com.soundbox.india.tts.TtsVoiceOption
+import com.soundbox.india.update.UpdateState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.math.BigDecimal
+
+class AppViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val container = (application as SoundboxApp).container
+
+    val settings: StateFlow<AppSettings> = container.settings.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
+
+    val transactions: StateFlow<List<Transaction>> = container.transactions.transactions
+
+    val staff: StateFlow<List<StaffMember>> = container.staff.staff
+
+    val customApps: StateFlow<List<CustomUpiApp>> = container.customApps.apps
+
+    val lastEvent: StateFlow<String?> = container.detection.lastEvent
+
+    val activePopup: StateFlow<PaymentPopupEvent?> = container.detection.activePopup
+
+    val listenerConnected: StateFlow<Boolean> = PaymentNotificationListener.isConnected
+
+    val updateState: StateFlow<UpdateState> = container.updates.state
+
+    val updateConfigured: Boolean get() = container.updates.isConfigured
+
+    val startupWarnings: StateFlow<List<String>> = container.startupWarnings
+
+    private val _listenerEnabled = MutableStateFlow(false)
+    val listenerEnabled: StateFlow<Boolean> = _listenerEnabled.asStateFlow()
+
+    private val _bootstrapped = MutableStateFlow(false)
+    val bootstrapped: StateFlow<Boolean> = _bootstrapped.asStateFlow()
+
+    private val _batteryExempt = MutableStateFlow(true)
+    val batteryExempt: StateFlow<Boolean> = _batteryExempt.asStateFlow()
+
+    private val _ttsVoices = MutableStateFlow<List<TtsVoiceOption>>(emptyList())
+    val ttsVoices: StateFlow<List<TtsVoiceOption>> = _ttsVoices.asStateFlow()
+
+    private val _audioOutput = MutableStateFlow("Phone Speaker")
+    val audioOutput: StateFlow<String> = _audioOutput.asStateFlow()
+
+    private val _storageSizeLabel = MutableStateFlow("0.0 MB")
+    val storageSizeLabel: StateFlow<String> = _storageSizeLabel.asStateFlow()
+
+    private val _savedFiles = MutableStateFlow<List<SavedLocalFile>>(emptyList())
+    val savedFiles: StateFlow<List<SavedLocalFile>> = _savedFiles.asStateFlow()
+
+    private val _securityAudit = MutableStateFlow(
+        SecurityAuditReport(
+            keystoreReady = true,
+            hardwareBacked = false,
+            signatureVerified = true,
+            rootIndicatorsFound = false,
+            debuggerActive = false
+        )
+    )
+    val securityAudit: StateFlow<SecurityAuditReport> = _securityAudit.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            runCatching { container.settings.current() }
+                .onFailure { AppLog.warn("init", "Bootstrap settings read failed; using defaults", it) }
+            _bootstrapped.value = true
+        }
+        refreshPermissions()
+        refreshTtsVoices()
+        refreshStorageSize()
+        refreshSavedFiles()
+        refreshSecurityAudit()
+    }
+
+    fun dismissStartupWarning(message: String) {
+        container.dismissStartupWarning(message)
+    }
+
+    fun refreshSecurityAudit() {
+        viewModelScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                runCatching { DeviceSecurityAuditor.audit(getApplication()) }.getOrElse { error ->
+                    AppLog.warn("security", "Security audit failed safely", error)
+                    SecurityAuditReport(
+                        keystoreReady = false,
+                        hardwareBacked = false,
+                        signatureVerified = false,
+                        rootIndicatorsFound = false,
+                        debuggerActive = false
+                    )
+                }
+            }
+            _securityAudit.value = report
+        }
+    }
+
+    fun refreshTtsVoices() {
+        viewModelScope.launch {
+            val voices = runCatching {
+                val language = container.settings.current().language
+                container.voicesFor(language.localeTag)
+            }.onFailure { error ->
+                AppLog.warn("tts", "Could not refresh TTS voices", error)
+            }.getOrDefault(emptyList())
+            _ttsVoices.value = voices
+        }
+    }
+
+    fun refreshPermissions() {
+        val context = getApplication<Application>()
+        _listenerEnabled.value = runCatching { MonitorController.canListen(context) }.getOrDefault(false)
+        _batteryExempt.value = runCatching { MonitorController.isIgnoringBatteryOptimizations(context) }.getOrDefault(true)
+        _audioOutput.value = runCatching { container.audioOutputLabel() }.getOrDefault("Phone Speaker")
+        refreshStorageSize()
+        refreshSavedFiles()
+    }
+
+    fun refreshSavedFiles() {
+        viewModelScope.launch {
+            val files = withContext(Dispatchers.IO) {
+                runCatching { LocalStorageManager.listSavedFiles(getApplication()) }.getOrDefault(emptyList())
+            }
+            _savedFiles.value = files
+        }
+    }
+
+    fun backupTransactionsNow(onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val snapshot = container.transactions.transactions.value
+            val currentSettings = container.settings.current()
+            val activeShop = currentSettings.shopName.ifBlank { currentSettings.profileName }
+            val result = withContext(Dispatchers.IO) {
+                LocalStorageManager.saveEncryptedBackup(
+                    context = getApplication(),
+                    transactions = snapshot,
+                    shopName = activeShop,
+                    upiId = currentSettings.upiId
+                )
+            }
+            refreshSavedFiles()
+            onComplete(result.isSuccess)
+        }
+    }
+
+    fun deleteSavedFile(file: SavedLocalFile, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val deleted = withContext(Dispatchers.IO) {
+                runCatching { LocalStorageManager.deleteFile(getApplication(), file) }.getOrDefault(false)
+            }
+            refreshSavedFiles()
+            onComplete(deleted)
+        }
+    }
+
+    fun refreshStorageSize() {
+        viewModelScope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching {
+                    val context = getApplication<Application>()
+                    val dbFile = context.getDatabasePath(SoundboxDatabase.DB_NAME)
+                    val walFile = java.io.File("${dbFile.path}-wal")
+                    val shmFile = java.io.File("${dbFile.path}-shm")
+                    listOf(dbFile, walFile, shmFile).sumOf { if (it.exists()) it.length() else 0L }
+                }.getOrDefault(0L)
+            }
+            _storageSizeLabel.value = when {
+                bytes <= 0L -> "0 KB"
+                bytes < 1024 * 1024 -> "${(bytes / 1024).coerceAtLeast(1)} KB"
+                else -> String.format(java.util.Locale.US, "%.2f MB", bytes / (1024f * 1024f))
+            }
+        }
+    }
+
+    fun startMonitoring() {
+        val context = getApplication<Application>()
+        if (!MonitorController.canListen(context)) return
+        MonitorController.start(context)
+    }
+
+    fun stopMonitoring() {
+        MonitorController.stop(getApplication())
+    }
+
+    fun setProfileName(value: String) = viewModelScope.launch {
+        container.settings.setProfileName(value)
+    }
+
+    fun setShopName(value: String) = viewModelScope.launch {
+        container.settings.setShopName(value)
+    }
+
+    fun setShopLocation(value: String) = viewModelScope.launch {
+        container.settings.setShopLocation(value)
+    }
+
+    fun setUpiId(value: String) = viewModelScope.launch {
+        container.settings.setUpiId(value.trim())
+    }
+
+    fun setLanguage(value: Language) = viewModelScope.launch {
+        container.settings.setLanguage(value)
+        refreshTtsVoices()
+    }
+
+    fun setMuted(value: Boolean) = viewModelScope.launch {
+        container.settings.setMuted(value)
+    }
+
+    fun setAlertsEnabled(value: Boolean) = viewModelScope.launch {
+        container.settings.setAlertsEnabled(value)
+        if (value) startMonitoring() else stopMonitoring()
+    }
+
+    fun setSmsMode(value: Boolean) = viewModelScope.launch {
+        container.settings.setSmsMode(value)
+        SmsReceiverController.sync(getApplication(), value)
+    }
+
+    fun setEndingNote(value: String) = viewModelScope.launch {
+        container.settings.setEndingNote(value)
+    }
+
+    fun setThankYouMessage(value: String) = viewModelScope.launch {
+        container.settings.setThankYouMessage(value)
+    }
+
+    fun setSpeechRate(value: Float) = viewModelScope.launch {
+        container.settings.setSpeechRate(value)
+    }
+
+    fun setSpeechPitch(value: Float) = viewModelScope.launch {
+        container.settings.setSpeechPitch(value)
+    }
+
+    fun setAnnouncementVolume(percent: Int) = viewModelScope.launch {
+        val clamped = percent.coerceIn(0, 100)
+        container.settings.setAnnouncementVolume(clamped)
+        container.applySystemVolume(clamped)
+    }
+
+    fun setUltraLoudMode(enabled: Boolean) = viewModelScope.launch {
+        container.settings.setUltraLoudMode(enabled)
+    }
+
+    fun setVoiceGender(gender: VoiceGender) = viewModelScope.launch {
+        container.settings.setVoiceGender(gender)
+        // Clear explicit system voice name so gender-matched voice takes immediate effect
+        container.settings.setVoiceName("")
+    }
+
+    fun setMerchantEnabled(value: Boolean) = viewModelScope.launch {
+        container.settings.setMerchantEnabled(value)
+    }
+
+    fun setOpeningSentence(value: String) = viewModelScope.launch {
+        container.settings.setOpeningSentence(value)
+    }
+
+    fun setPaymentTemplate(value: String) = viewModelScope.launch {
+        container.settings.setPaymentTemplate(value)
+    }
+
+    fun setEndingSentence(value: String) = viewModelScope.launch {
+        container.settings.setEndingSentence(value)
+    }
+
+    fun setAmountFormat(value: AmountFormat) = viewModelScope.launch {
+        container.settings.setAmountFormat(value)
+    }
+
+    fun setVoiceName(value: String) = viewModelScope.launch {
+        container.settings.setVoiceName(value)
+    }
+
+    fun setShareAnonymousUsage(value: Boolean) = viewModelScope.launch {
+        container.settings.setShareAnonymousUsage(value)
+    }
+
+    fun setPersonalisedExperience(value: Boolean) = viewModelScope.launch {
+        container.settings.setPersonalisedExperience(value)
+    }
+
+    fun setDeviceOnlyBackup(value: Boolean) = viewModelScope.launch {
+        container.settings.setDeviceOnlyBackup(value)
+    }
+
+    fun setAppLockEnabled(value: Boolean) = viewModelScope.launch {
+        container.settings.setAppLockEnabled(value)
+    }
+
+    fun setFullScreenPopupEnabled(value: Boolean) = viewModelScope.launch {
+        container.settings.setFullScreenPopupEnabled(value)
+    }
+
+    fun setPopupAutoDismiss(value: PopupAutoDismiss) = viewModelScope.launch {
+        container.settings.setPopupAutoDismiss(value)
+    }
+
+    fun dismissActivePopup() {
+        container.detection.dismissPopup()
+    }
+
+    fun setAnnouncementPreset(preset: AnnouncementPreset) = viewModelScope.launch {
+        container.settings.setAnnouncementPreset(preset)
+    }
+
+    fun toggleAnnouncementBlock(block: AnnouncementBlock, enabled: Boolean) = viewModelScope.launch {
+        val current = container.settings.current()
+        val updated = if (enabled) {
+            current.enabledBlocks + block
+        } else {
+            // Keep at least one block active (default AMOUNT) so the voice never goes silent.
+            (current.enabledBlocks - block).ifEmpty { setOf(AnnouncementBlock.AMOUNT) }
+        }
+        container.settings.setEnabledBlocks(updated)
+        if (current.announcementPreset != AnnouncementPreset.CUSTOM) {
+            container.settings.setAnnouncementPreset(AnnouncementPreset.CUSTOM)
+        }
+    }
+
+    fun moveAnnouncementBlockUp(block: AnnouncementBlock) = viewModelScope.launch {
+        val current = container.settings.current()
+        val list = AnnouncementBlock.normalizeOrder(current.customBlockOrder).toMutableList()
+        val index = list.indexOf(block)
+        if (index > 0) {
+            list[index] = list[index - 1]
+            list[index - 1] = block
+            container.settings.setCustomBlockOrder(list)
+            if (current.announcementPreset != AnnouncementPreset.CUSTOM) {
+                container.settings.setAnnouncementPreset(AnnouncementPreset.CUSTOM)
+            }
+        }
+    }
+
+    fun moveAnnouncementBlockDown(block: AnnouncementBlock) = viewModelScope.launch {
+        val current = container.settings.current()
+        val list = AnnouncementBlock.normalizeOrder(current.customBlockOrder).toMutableList()
+        val index = list.indexOf(block)
+        if (index in 0 until list.lastIndex) {
+            list[index] = list[index + 1]
+            list[index + 1] = block
+            container.settings.setCustomBlockOrder(list)
+            if (current.announcementPreset != AnnouncementPreset.CUSTOM) {
+                container.settings.setAnnouncementPreset(AnnouncementPreset.CUSTOM)
+            }
+        }
+    }
+
+    /**
+     * Plays a ₹500 sample announcement using the current preset, block order, language, volume,
+     * gender, and speed. Strictly debounced (1000ms) inside [AnnouncementQueue] to prevent double voice.
+     */
+    fun testMerchantAnnouncement() {
+        viewModelScope.launch {
+            runCatching {
+                val current = container.settings.current()
+                val sampleAmount = BigDecimal("500")
+                val text = MerchantAnnouncementComposer.composeFromSettings(
+                    amount = sampleAmount,
+                    settings = current,
+                    appName = "PhonePe",
+                    payerName = "",
+                    timestampMs = System.currentTimeMillis()
+                )
+                val enqueued = container.announcements.enqueueText(
+                    text = text,
+                    language = current.language,
+                    amount = sampleAmount,
+                    isTest = true
+                )
+                if (enqueued) {
+                    container.settings.setLastTestedAt(System.currentTimeMillis())
+                }
+            }.onFailure { error ->
+                AppLog.warn("tts", "Could not run test announcement", error)
+            }
+        }
+    }
+
+    fun testAnnouncement() = testMerchantAnnouncement()
+
+    fun setAppEnabled(packageName: String, enabled: Boolean) = viewModelScope.launch {
+        container.settings.setAppEnabled(packageName, enabled)
+    }
+
+    fun completeOnboarding(name: String, language: Language) = viewModelScope.launch {
+        container.settings.setProfileName(name)
+        container.settings.setShopName(name)
+        container.settings.setLanguage(language)
+        container.settings.setOnboardingComplete(true)
+        container.settings.setAlertsEnabled(true)
+        if (MonitorController.canListen(getApplication())) {
+            startMonitoring()
+        }
+    }
+
+    fun replayAnnouncement(transaction: Transaction) {
+        viewModelScope.launch {
+            runCatching {
+                val current = container.settings.current()
+                val text = MerchantAnnouncementComposer.composeFromSettings(
+                    amount = transaction.amount,
+                    settings = current,
+                    appName = transaction.upiApp,
+                    payerName = transaction.payerName,
+                    timestampMs = transaction.timestamp
+                )
+                container.announcements.enqueueText(
+                    text = text,
+                    language = current.language,
+                    amount = transaction.amount,
+                    isTest = true
+                )
+            }.onFailure { error ->
+                AppLog.warn("tts", "Could not replay announcement", error)
+            }
+        }
+    }
+
+    fun deleteTransaction(id: Long) = viewModelScope.launch {
+        container.transactions.delete(id)
+        refreshStorageSize()
+    }
+
+    fun clearTransactions() = viewModelScope.launch {
+        container.transactions.clearTransactions()
+        refreshStorageSize()
+    }
+
+    /** Clears only transient alert history / test timestamps while keeping core app settings. */
+    fun clearAlertHistory() = viewModelScope.launch {
+        container.announcements.clear()
+        container.detection.clearRuntimeState()
+        container.settings.setLastTestedAt(0L)
+    }
+
+    fun addStaff(name: String, phone: String, role: String) = viewModelScope.launch {
+        container.staff.add(name, phone, role)
+    }
+
+    fun removeStaff(id: String) = viewModelScope.launch {
+        container.staff.remove(id)
+    }
+
+    fun addCustomApp(packageName: String, name: String) = viewModelScope.launch {
+        container.customApps.add(packageName, name)
+        container.detection.refreshCustomApps()
+    }
+
+    fun removeCustomApp(packageName: String) = viewModelScope.launch {
+        container.customApps.remove(packageName)
+        container.detection.refreshCustomApps()
+    }
+
+    fun checkForUpdates() = container.updates.check()
+
+    fun downloadUpdate() = container.updates.download()
+
+    fun installUpdate() = container.updates.install()
+
+    fun openInstallPermissionSettings() = container.updates.openInstallPermissionSettings()
+
+    fun dismissUpdate() = container.updates.dismiss()
+
+    fun resetEverything() = viewModelScope.launch {
+        stopMonitoring()
+        container.announcements.clear()
+        container.detection.clearRuntimeState()
+        container.clearAllData()
+        container.settings.reset()
+        container.settings.setAlertsEnabled(false)
+        SmsReceiverController.setEnabled(getApplication(), false)
+        container.detection.refreshCustomApps()
+        refreshStorageSize()
+    }
+
+    companion object {
+        /**
+         * Explicit reflection-free factory so R8 minification in release builds can never fail
+         * to instantiate [AppViewModel].
+         */
+        fun factory(application: Application): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    if (modelClass.isAssignableFrom(AppViewModel::class.java)) {
+                        return AppViewModel(application) as T
+                    }
+                    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
+                }
+            }
+    }
+}

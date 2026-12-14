@@ -7,16 +7,22 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-// Signing material lives outside the app sources. If the file is absent the release build stays
-// unsigned, so a missing keystore can never produce a silently mis-signed artifact.
-val keystorePropertiesFile = rootProject.file("keystore.properties")
+// Signing material lives outside the app sources. Reading via providers keeps Gradle's
+// configuration cache in sync whenever CI writes keystore.properties before assembleRelease.
+val keystorePropertiesText = providers
+    .fileContents(rootProject.layout.projectDirectory.file("keystore.properties"))
+    .asText
+    .orNull
 val keystoreProperties = Properties().apply {
-    if (keystorePropertiesFile.isFile) {
-        keystorePropertiesFile.inputStream().use { load(it) }
+    if (!keystorePropertiesText.isNullOrBlank()) {
+        keystorePropertiesText.reader().use { load(it) }
     }
 }
-val hasReleaseKeystore = keystorePropertiesFile.isFile &&
-    !keystoreProperties.getProperty("storeFile").isNullOrBlank()
+val configuredReleaseStorePath = providers.environmentVariable("SOUNDBOX_STORE_FILE").orNull
+    ?.takeIf { it.isNotBlank() }
+    ?: keystoreProperties.getProperty("storeFile")?.trim()?.takeIf { it.isNotBlank() }
+val configuredReleaseStoreFile = configuredReleaseStorePath?.let { rootProject.file(it) }
+val hasReleaseKeystore = configuredReleaseStoreFile != null && configuredReleaseStoreFile.isFile
 
 // Public, release-only update repository. Configure in gradle.properties (never a token):
 //   soundbox.update.githubOwner=<owner>
@@ -29,14 +35,14 @@ fun updateRepoProperty(name: String, defaultValue: String): String =
         .replace("\"", "\\\"")
 
 android {
-    namespace = "dev.soundbox.local"
+    namespace = "com.soundbox.india"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.soundbox.local"
+        applicationId = "com.soundbox.india"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
+        versionCode = 3
         versionName = "1.0.0"
 
         buildConfigField("String", "UPDATE_GITHUB_OWNER", "\"${updateRepoProperty("soundbox.update.githubOwner", "shiv-dev786")}\"")
@@ -49,18 +55,26 @@ android {
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
+            enableV1Signing = true
+            enableV2Signing = true
         }
         if (hasReleaseKeystore) {
             create("release") {
-                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storeFile = configuredReleaseStoreFile
                 // Prefer secrets from the environment; fall back to keystore.properties only as a
                 // convenience. Keep keystore.properties out of source control / archives.
                 storePassword = providers.environmentVariable("SOUNDBOX_STORE_PASSWORD").orNull
+                    ?.takeIf { it.isNotBlank() }
                     ?: keystoreProperties.getProperty("storePassword")
-                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyAlias = providers.environmentVariable("SOUNDBOX_KEY_ALIAS").orNull
+                    ?.takeIf { it.isNotBlank() }
+                    ?: keystoreProperties.getProperty("keyAlias")
                 keyPassword = providers.environmentVariable("SOUNDBOX_KEY_PASSWORD").orNull
+                    ?.takeIf { it.isNotBlank() }
                     ?: keystoreProperties.getProperty("keyPassword")
-                storeType = keystoreProperties.getProperty("storeType") ?: "PKCS12"
+                storeType = keystoreProperties.getProperty("storeType")?.takeIf { it.isNotBlank() } ?: "PKCS12"
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }
@@ -78,6 +92,8 @@ android {
             )
             if (hasReleaseKeystore) {
                 signingConfig = signingConfigs.getByName("release")
+            } else if (file("${rootDir}/debug.keystore").isFile) {
+                signingConfig = signingConfigs.getByName("debugConfig")
             }
         }
     }
@@ -93,6 +109,9 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }

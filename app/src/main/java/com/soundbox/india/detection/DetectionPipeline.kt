@@ -1,0 +1,220 @@
+package com.soundbox.india.detection
+
+import android.content.Context
+import com.soundbox.india.core.common.sha256
+import com.soundbox.india.core.model.AppSettings
+import com.soundbox.india.core.model.PaymentPopupEvent
+import com.soundbox.india.core.model.Transaction
+import com.soundbox.india.core.model.TransactionSource
+import com.soundbox.india.data.CustomAppRepository
+import com.soundbox.india.data.LocalStorageManager
+import com.soundbox.india.data.SettingsRepository
+import com.soundbox.india.data.TransactionRepository
+import com.soundbox.india.parsing.Deduplicator
+import com.soundbox.india.parsing.PaymentParser
+import com.soundbox.india.tts.AnnouncementQueue
+import com.soundbox.india.tts.MerchantAnnouncementComposer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+class DetectionPipeline(
+    private val context: Context,
+    private val settings: SettingsRepository,
+    private val transactions: TransactionRepository,
+    private val parser: PaymentParser,
+    private val deduplicator: Deduplicator,
+    private val announcements: AnnouncementQueue,
+    private val customApps: CustomAppRepository,
+    private val scope: CoroutineScope
+) {
+    private val _lastEvent = MutableStateFlow<String?>(null)
+    val lastEvent: StateFlow<String?> = _lastEvent.asStateFlow()
+
+    /** Active full-screen payment pop-up event emitted strictly for real incoming payments. */
+    private val _activePopup = MutableStateFlow<PaymentPopupEvent?>(null)
+    val activePopup: StateFlow<PaymentPopupEvent?> = _activePopup.asStateFlow()
+
+    /** Serializes concurrent notification callbacks so the same payment can never announce twice. */
+    private val recordMutex = Mutex()
+
+    /**
+     * Cached so the notification path does not hit SQLite for every posted notification.
+     * Refreshed at startup and whenever the custom-app list changes.
+     */
+    @Volatile
+    private var cachedCustomApps: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var customAppsLoaded = false
+
+    suspend fun refreshCustomApps() {
+        val loaded = customApps.snapshot()
+        cachedCustomApps = loaded
+        customAppsLoaded = true
+    }
+
+    /**
+     * Cheap package gate used by the listener *before* it reads notification text, so unsupported
+     * apps' content never enters the app at all. Fails open only until the first cache load.
+     */
+    fun isSupportedPackage(packageName: String): Boolean {
+        if (!customAppsLoaded) return true
+        return parser.isSupported(packageName, cachedCustomApps.keys)
+    }
+
+    fun dismissPopup() {
+        _activePopup.value = null
+        PaymentPopupNotifier.cancel(context)
+    }
+
+    fun clearRuntimeState() {
+        deduplicator.reset()
+        _lastEvent.value = null
+        dismissPopup()
+    }
+
+    suspend fun handle(
+        packageName: String,
+        title: String?,
+        text: String?,
+        bigText: String?,
+        postedAt: Long
+    ): Boolean {
+        val current = settings.current()
+        if (!current.alertsEnabled) return false
+        // App-wise control: a disabled app is ignored even though it is supported.
+        if (packageName in current.disabledApps) return false
+
+        val appMap = if (customAppsLoaded) {
+            cachedCustomApps
+        } else {
+            customApps.snapshot().also { loaded ->
+                cachedCustomApps = loaded
+                customAppsLoaded = true
+            }
+        }
+        if (!parser.isSupported(packageName, appMap.keys)) return false
+
+        val combined = listOfNotNull(title, text, bigText)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .trim()
+        if (combined.isBlank()) return false
+
+        val parsed = parser.parse(packageName, combined, appMap) ?: return false
+        return record(
+            amount = parsed.amount,
+            payer = parsed.payerName,
+            appName = parsed.appName,
+            referenceId = parsed.referenceId,
+            timestamp = postedAt,
+            source = TransactionSource.NOTIFICATION,
+            settingsSnapshot = current,
+            keyPrefix = packageName
+        )
+    }
+
+    suspend fun handleSms(sender: String, body: String, timestamp: Long): Boolean {
+        val current = settings.current()
+        if (!current.alertsEnabled || !current.smsMode) return false
+        if (!parser.isKnownBankSender(sender)) return false
+        val parsed = parser.parseSms(body) ?: return false
+        return record(
+            amount = parsed.amount,
+            payer = parsed.payerName,
+            appName = "Bank SMS",
+            referenceId = parsed.referenceId,
+            timestamp = timestamp,
+            source = TransactionSource.SMS,
+            settingsSnapshot = current,
+            keyPrefix = "sms:$sender"
+        )
+    }
+
+    private suspend fun record(
+        amount: java.math.BigDecimal,
+        payer: String,
+        appName: String,
+        referenceId: String?,
+        timestamp: Long,
+        source: TransactionSource,
+        settingsSnapshot: AppSettings,
+        keyPrefix: String
+    ): Boolean = recordMutex.withLock {
+        val key = "$keyPrefix|${amount.stripTrailingZeros().toPlainString()}|" +
+            "${payer.lowercase()}|${timestamp / 120_000L}"
+        if (!deduplicator.accept(key, timestamp)) {
+            _lastEvent.value = "Duplicate ignored"
+            return@withLock false
+        }
+
+        val transaction = Transaction(
+            id = 0,
+            transactionId = sha256(key),
+            amount = amount,
+            payerName = payer,
+            upiApp = appName,
+            timestamp = timestamp,
+            source = source
+        )
+        val added = transactions.add(transaction)
+        if (added) {
+            _lastEvent.value = "₹${amount.stripTrailingZeros().toPlainString()} from $payer ($appName)"
+            val announcementText = MerchantAnnouncementComposer.composeFromSettings(
+                amount = amount,
+                settings = settingsSnapshot,
+                appName = appName,
+                payerName = payer,
+                timestampMs = timestamp
+            )
+            val willSpeak = !settingsSnapshot.muted && settingsSnapshot.merchantEnabled
+            announcements.enqueueText(announcementText, settingsSnapshot.language, amount)
+
+            // Trigger Full-Screen Payment Pop-Up (strictly for real incoming payments when enabled).
+            if (settingsSnapshot.fullScreenPopupEnabled) {
+                val popupEvent = PaymentPopupEvent(
+                    eventId = transaction.transactionId,
+                    amount = amount,
+                    payerName = payer,
+                    upiApp = appName,
+                    timestamp = timestamp,
+                    referenceId = referenceId,
+                    announcementText = announcementText,
+                    language = settingsSnapshot.language,
+                    ultraLoudMode = settingsSnapshot.ultraLoudMode,
+                    soundPlayed = willSpeak
+                )
+                _activePopup.value = popupEvent
+                if (!AppLifecycleTracker.isMainForeground) {
+                    PaymentPopupNotifier.showFullScreenPaymentAlert(
+                        context = context,
+                        event = popupEvent,
+                        autoDismissSeconds = settingsSnapshot.popupAutoDismiss.seconds
+                    )
+                }
+            }
+
+            // Auto-save AES-256-GCM encrypted backup (.enc) inside Documents/SoundBoxIndia/ when enabled (100% offline).
+            if (settingsSnapshot.deviceOnlyBackup) {
+                val snapshotList = (listOf(transaction) + transactions.transactions.value)
+                    .distinctBy { it.transactionId }
+                val activeShop = settingsSnapshot.shopName.ifBlank { settingsSnapshot.profileName }
+                scope.launch(Dispatchers.IO) {
+                    LocalStorageManager.saveEncryptedBackup(
+                        context = context,
+                        transactions = snapshotList,
+                        shopName = activeShop,
+                        upiId = settingsSnapshot.upiId
+                    )
+                }
+            }
+        }
+        added
+    }
+}

@@ -53,25 +53,34 @@ jobs:
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$SOUNDBOX_KEY_ALIAS" ]; then
             echo "Using release signing keystore from GitHub Secrets"
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > release.keystore
+            KEYSTORE_INFO=$(keytool -list -keystore release.keystore -storepass "$SOUNDBOX_STORE_PASSWORD" -alias "$SOUNDBOX_KEY_ALIAS")
+            DETECTED_TYPE=$(printf '%s\n' "$KEYSTORE_INFO" | awk -F': ' '/Keystore type:/ {print $2; exit}')
+            STORE_TYPE="${DETECTED_TYPE:-PKCS12}"
+            echo "Verified release keystore alias '${SOUNDBOX_KEY_ALIAS}' (type: ${STORE_TYPE})"
             cat <<EOF > keystore.properties
           storeFile=release.keystore
           storePassword=${SOUNDBOX_STORE_PASSWORD}
           keyAlias=${SOUNDBOX_KEY_ALIAS}
-          keyPassword=${SOUNDBOX_KEY_PASSWORD}
-          storeType=PKCS12
+          keyPassword=${SOUNDBOX_KEY_PASSWORD:-$SOUNDBOX_STORE_PASSWORD}
+          storeType=${STORE_TYPE}
           EOF
           elif [ -f debug.keystore.base64 ]; then
             echo "Release keystore secrets not configured; signing release APK with repository keystore"
             tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
+            KEYSTORE_INFO=$(keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey)
+            DETECTED_TYPE=$(printf '%s\n' "$KEYSTORE_INFO" | awk -F': ' '/Keystore type:/ {print $2; exit}')
+            STORE_TYPE="${DETECTED_TYPE:-PKCS12}"
+            echo "Verified repository keystore (type: ${STORE_TYPE})"
             cat <<EOF > keystore.properties
           storeFile=debug.keystore
           storePassword=android
           keyAlias=androiddebugkey
           keyPassword=android
-          storeType=JKS
+          storeType=${STORE_TYPE}
           EOF
           else
-            echo "Warning: No keystore configured; APK will be built unsigned"
+            echo "Error: No signing keystore found. Configure ANDROID_KEYSTORE_BASE64 and SOUNDBOX_* secrets."
+            exit 1
           fi
 
       - name: Resolve version tag
@@ -95,9 +104,9 @@ jobs:
       - name: Clean caches and build Release APK
         run: |
           chmod +x gradlew
-          ./gradlew clean assembleRelease --no-daemon
+          ./gradlew clean assembleRelease --no-daemon --no-configuration-cache
 
-      - name: Locate release APK and generate SHA-256 checksum
+      - name: Verify signed release APK and generate SHA-256 checksum
         id: apk
         run: |
           set -e
@@ -105,18 +114,31 @@ jobs:
           echo "Built APK outputs:"
           find app/build/outputs/apk/release -type f -name "*.apk" -ls || true
           APK_SOURCE=$(find app/build/outputs/apk/release -type f -name "*.apk" ! -name "*-unsigned.apk" | sort | head -n 1)
-          if [ -z "$APK_SOURCE" ]; then
-            APK_SOURCE=$(find app/build/outputs/apk/release -type f -name "*.apk" | sort | head -n 1)
-          fi
           if [ -z "$APK_SOURCE" ] || [ ! -s "$APK_SOURCE" ]; then
-            echo "Error: No valid release APK produced under app/build/outputs/apk/release"
+            echo "Error: No signed release APK produced (refusing to publish an unsigned APK)."
             exit 1
           fi
           APK_TARGET="dist/${{ steps.meta.outputs.apk_name }}"
           SHA_TARGET="${APK_TARGET}.sha256"
           cp "$APK_SOURCE" "$APK_TARGET"
+          APKSIGNER=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "Error: apksigner tool not found in Android SDK build-tools"
+            exit 1
+          fi
+          echo "Verifying APK signature with $APKSIGNER..."
+          "$APKSIGNER" verify --verbose --print-certs "$APK_TARGET"
+          AAPT2=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$AAPT2" ]; then
+            BADGING=$("$AAPT2" dump badging "$APK_TARGET" | head -n 5)
+            echo "$BADGING"
+            if ! printf '%s\n' "$BADGING" | grep -q "name='com.soundbox.india'"; then
+              echo "Error: Release APK package name does not match com.soundbox.india"
+              exit 1
+            fi
+          fi
           (cd dist && sha256sum "${{ steps.meta.outputs.apk_name }}" > "${{ steps.meta.outputs.apk_name }}.sha256")
-          echo "Prepared release APK: ${APK_SOURCE} -> ${APK_TARGET}"
+          echo "Prepared verified signed APK: ${APK_SOURCE} -> ${APK_TARGET}"
           ls -lh "$APK_TARGET" "$SHA_TARGET"
           echo "apk_path=${APK_TARGET}" >> "$GITHUB_OUTPUT"
           echo "sha_path=${SHA_TARGET}" >> "$GITHUB_OUTPUT"

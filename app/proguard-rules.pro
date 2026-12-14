@@ -2,15 +2,15 @@
 -keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
 
 # Core Android entry points (Application, Activity, Services, BroadcastReceivers)
--keep public class dev.soundbox.local.SoundboxApp { *; }
--keep public class dev.soundbox.local.MainActivity { *; }
--keep public class dev.soundbox.local.PaymentPopupActivity { *; }
--keep public class dev.soundbox.local.detection.PaymentNotificationListener { *; }
--keep public class dev.soundbox.local.detection.PaymentMonitorService { *; }
--keep public class dev.soundbox.local.detection.BootReceiver { *; }
+-keep public class com.soundbox.india.SoundboxApp { *; }
+-keep public class com.soundbox.india.MainActivity { *; }
+-keep public class com.soundbox.india.PaymentPopupActivity { *; }
+-keep public class com.soundbox.india.detection.PaymentNotificationListener { *; }
+-keep public class com.soundbox.india.detection.PaymentMonitorService { *; }
+-keep public class com.soundbox.india.detection.BootReceiver { *; }
 
 # ViewModel & AndroidViewModel constructors (prevent R8 from stripping reflection-invoked constructors)
--keep class dev.soundbox.local.ui.AppViewModel {
+-keep class com.soundbox.india.ui.AppViewModel {
     public <init>(android.app.Application);
     *;
 }
@@ -23,13 +23,13 @@
 }
 
 # DI Container, Detection, Parsing & Domain pipelines
--keep class dev.soundbox.local.di.** { *; }
--keep class dev.soundbox.local.detection.** { *; }
--keep class dev.soundbox.local.parsing.** { *; }
--keep class dev.soundbox.local.domain.** { *; }
+-keep class com.soundbox.india.di.** { *; }
+-keep class com.soundbox.india.detection.** { *; }
+-keep class com.soundbox.india.parsing.** { *; }
+-keep class com.soundbox.india.domain.** { *; }
 
 # Android Keystore & AES-256-GCM cryptography
--keep class dev.soundbox.local.core.security.** { *; }
+-keep class com.soundbox.india.core.security.** { *; }
 -keep class android.security.keystore.** { *; }
 -keep class javax.crypto.** { *; }
 -keep class java.security.** { *; }
@@ -37,13 +37,13 @@
 -dontwarn android.security.keystore.**
 
 # Domain & Core Models (Room, DataStore, JSON backups, Update checker)
--keep class dev.soundbox.local.core.model.** { *; }
--keep class dev.soundbox.local.core.common.** { *; }
--keep class dev.soundbox.local.update.** { *; }
--keep class dev.soundbox.local.data.** { *; }
+-keep class com.soundbox.india.core.model.** { *; }
+-keep class com.soundbox.india.core.common.** { *; }
+-keep class com.soundbox.india.update.** { *; }
+-keep class com.soundbox.india.data.** { *; }
 
 # Room entities, DAOs, generated _Impl classes, and encrypted TypeConverters
--keep class dev.soundbox.local.data.db.** { *; }
+-keep class com.soundbox.india.data.db.** { *; }
 -keep class * extends androidx.room.RoomDatabase { *; }
 -keep class * extends androidx.room.RoomDatabase_Impl { *; }
 -dontwarn androidx.room.paging.**
@@ -58,7 +58,7 @@
 -dontwarn androidx.biometric.**
 
 # TextToSpeech, AudioManager & LoudnessEnhancer
--keep class dev.soundbox.local.tts.** { *; }
+-keep class com.soundbox.india.tts.** { *; }
 -keep class android.speech.tts.** { *; }
 -keep class android.media.audiofx.LoudnessEnhancer { *; }
 
