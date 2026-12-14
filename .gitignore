@@ -10,9 +10,15 @@ local.properties
 build/
 .gradle/
 app/build/
+dist/
 *.apk
 *.aab
 
 # Editor
 .idea/
 *.iml
+
+# Always track README icon & screenshot assets
+!assets/
+!assets/**
+!assets/**/*.png

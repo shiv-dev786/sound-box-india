@@ -1,6 +1,6 @@
 <div align="center">
 
-![Sound Box India Icon](assets/app_icon.png)
+<img src="./assets/app_icon.png" alt="Sound Box India App Icon" width="140" />
 
 # Sound Box India (Bharat Soundbox) — Offline UPI Soundbox App for Android
 
@@ -30,13 +30,9 @@ Whenever a customer pays via **Google Pay (GPay), PhonePe, Paytm, BHIM UPI, Amaz
 
 ## App Screenshots
 
-<div align="center">
-
 | Home Dashboard | Voice & 300% Loud Alerts | Printable NPCI UPI QR | Privacy & AES-256 Security |
 | :---: | :---: | :---: | :---: |
-| ![Sound Box India Home Dashboard](assets/screenshots/home_dashboard.png) | ![Sound Box India Alert Settings](assets/screenshots/alert_settings.png) | ![Sound Box India NPCI UPI QR Standee](assets/screenshots/upi_qr_standee.png) | ![Sound Box India Privacy and Security](assets/screenshots/privacy_security.png) |
-
-</div>
+| <img src="./assets/screenshots/home_dashboard.png" alt="Sound Box India Home Dashboard" width="200" /> | <img src="./assets/screenshots/alert_settings.png" alt="Sound Box India Alert Settings" width="200" /> | <img src="./assets/screenshots/upi_qr_standee.png" alt="Sound Box India NPCI UPI QR Standee" width="200" /> | <img src="./assets/screenshots/privacy_security.png" alt="Sound Box India Privacy and Security" width="200" /> |
 
 ---
 

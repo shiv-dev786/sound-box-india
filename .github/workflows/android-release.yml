@@ -6,6 +6,9 @@ on:
       - main
     tags:
       - "v*"
+  release:
+    types:
+      - published
   workflow_dispatch:
     inputs:
       release_tag:
@@ -25,6 +28,8 @@ jobs:
   build-and-release:
     name: Build & Publish Sound Box India APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -47,7 +52,7 @@ jobs:
           set -e
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$SOUNDBOX_KEY_ALIAS" ]; then
             echo "Using release signing keystore from GitHub Secrets"
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > release.keystore
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > release.keystore
             cat <<EOF > keystore.properties
           storeFile=release.keystore
           storePassword=${SOUNDBOX_STORE_PASSWORD}
@@ -57,7 +62,7 @@ jobs:
           EOF
           elif [ -f debug.keystore.base64 ]; then
             echo "Release keystore secrets not configured; signing release APK with repository keystore"
-            base64 --decode debug.keystore.base64 > debug.keystore
+            tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
             cat <<EOF > keystore.properties
           storeFile=debug.keystore
           storePassword=android
@@ -65,13 +70,17 @@ jobs:
           keyPassword=android
           storeType=JKS
           EOF
+          else
+            echo "Warning: No keystore configured; APK will be built unsigned"
           fi
 
       - name: Resolve version tag
         id: meta
         run: |
           set -e
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+          if [ "${GITHUB_EVENT_NAME}" = "release" ] && [ -n "${{ github.event.release.tag_name }}" ]; then
+            TAG="${{ github.event.release.tag_name }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME}"
           elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.release_tag }}" ]; then
             TAG="${{ github.event.inputs.release_tag }}"
@@ -79,6 +88,7 @@ jobs:
             VER_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
             TAG="v${VER_NAME:-1.0.0}"
           fi
+          echo "Resolved release tag: ${TAG}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "apk_name=SoundBoxIndia-${TAG}.apk" >> "$GITHUB_OUTPUT"
 
@@ -87,41 +97,63 @@ jobs:
           chmod +x gradlew
           ./gradlew clean assembleRelease --no-daemon
 
-      - name: Prepare release APK and SHA-256 checksum
+      - name: Locate release APK and generate SHA-256 checksum
+        id: apk
         run: |
           set -e
           mkdir -p dist
-          APK_SOURCE=$(find app/build/outputs/apk/release -maxdepth 2 -name "*.apk" | head -n 1)
+          echo "Built APK outputs:"
+          find app/build/outputs/apk/release -type f -name "*.apk" -ls || true
+          APK_SOURCE=$(find app/build/outputs/apk/release -type f -name "*.apk" ! -name "*-unsigned.apk" | sort | head -n 1)
           if [ -z "$APK_SOURCE" ]; then
-            echo "Error: No release APK produced"
+            APK_SOURCE=$(find app/build/outputs/apk/release -type f -name "*.apk" | sort | head -n 1)
+          fi
+          if [ -z "$APK_SOURCE" ] || [ ! -s "$APK_SOURCE" ]; then
+            echo "Error: No valid release APK produced under app/build/outputs/apk/release"
             exit 1
           fi
-          cp "$APK_SOURCE" "dist/${{ steps.meta.outputs.apk_name }}"
+          APK_TARGET="dist/${{ steps.meta.outputs.apk_name }}"
+          SHA_TARGET="${APK_TARGET}.sha256"
+          cp "$APK_SOURCE" "$APK_TARGET"
           (cd dist && sha256sum "${{ steps.meta.outputs.apk_name }}" > "${{ steps.meta.outputs.apk_name }}.sha256")
-          ls -lh dist/
+          echo "Prepared release APK: ${APK_SOURCE} -> ${APK_TARGET}"
+          ls -lh "$APK_TARGET" "$SHA_TARGET"
+          echo "apk_path=${APK_TARGET}" >> "$GITHUB_OUTPUT"
+          echo "sha_path=${SHA_TARGET}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: SoundBoxIndia-${{ steps.meta.outputs.tag }}
           path: |
-            dist/${{ steps.meta.outputs.apk_name }}
-            dist/${{ steps.meta.outputs.apk_name }}.sha256
+            ${{ steps.apk.outputs.apk_path }}
+            ${{ steps.apk.outputs.sha_path }}
           retention-days: 30
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+        if: >-
+          github.ref == 'refs/heads/main' ||
+          startsWith(github.ref, 'refs/tags/v') ||
+          github.event_name == 'release' ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release)
         uses: softprops/action-gh-release@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: Sound Box India ${{ steps.meta.outputs.tag }}
           draft: false
           prerelease: false
+          make_latest: "true"
+          overwrite_files: true
+          fail_on_unmatched_files: true
           generate_release_notes: false
           body: |
             ### Sound Box India ${{ steps.meta.outputs.tag }}
 
             - Instant UPI payment voice announcements in Hindi, English & Hinglish with 300% Loud Mode
+            - Full-screen Payment Received pop-up alert with animated badge and customizable auto-dismiss
             - Customizable voice announcement order and custom shop greeting / thank-you phrase
             - Universal NPCI-compliant UPI QR generator and printable high-resolution shop standee
             - 100% offline local storage in `Documents/SoundBoxIndia/` with Android Keystore AES-256-GCM encryption
@@ -130,5 +162,5 @@ jobs:
 
             **Download:** Tap **`${{ steps.meta.outputs.apk_name }}`** below to install on Android 8.0+.
           files: |
-            dist/${{ steps.meta.outputs.apk_name }}
-            dist/${{ steps.meta.outputs.apk_name }}.sha256
+            ${{ steps.apk.outputs.apk_path }}
+            ${{ steps.apk.outputs.sha_path }}
