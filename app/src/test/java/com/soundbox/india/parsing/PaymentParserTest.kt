@@ -1,6 +1,8 @@
 package com.soundbox.india.parsing
 
+import com.soundbox.india.core.model.TransactionSource
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -360,5 +362,48 @@ class PaymentParserTest {
         assertTrue(!p.looksLikePaymentAttempt("Rs 500 debited from your account"))
         assertTrue(!p.looksLikePaymentAttempt("OTP 123456 for payment received"))
         assertTrue(!p.looksLikePaymentAttempt("Payment failed, ₹500 not received"))
+    }
+
+    @Test
+    fun bankSmsWithFriendlySenderLabelsAndCurrenciesParseAndRejectDebits() {
+        val p = parser()
+        val cases = listOf(
+            Triple("VM-HDFCBK", "Rs. 500.00 credited to A/c XX1234 via UPI Ref 412345678901 from RAHUL", "HDFC Bank SMS" to BigDecimal("500.00")),
+            Triple("AD-SBIINB", "Your A/c X4321 is credited with INR 1,250.50 by UPI/412398765432", "SBI Bank SMS" to BigDecimal("1250.50")),
+            Triple("JM-ICICIB", "Acct XX9988 credited with ₹ 320 on 14-Dec. UPI Ref 412300001111", "ICICI Bank SMS" to BigDecimal("320")),
+            Triple("AX-AXISBK", "INR 850 credited to your Axis Bank A/c via UPI", "Axis Bank SMS" to BigDecimal("850")),
+            Triple("VK-KOTAKB", "Received Rs 199 in your Kotak A/c via UPI", "Kotak Bank SMS" to BigDecimal("199"))
+        )
+        for ((sender, body, expected) in cases) {
+            val parsed = p.parseSms(body, sender)
+            assertNotNull("Expected Bank SMS to parse for $sender", parsed)
+            assertEquals(expected.first, parsed!!.appName)
+            assertEquals(expected.second, parsed.amount)
+        }
+
+        // Debit & OTP SMS must always be rejected
+        assertNull(p.parseSms("Rs. 500 debited from your HDFC A/c XX1234", "VM-HDFCBK"))
+        assertNull(p.parseSms("Your OTP is 445566 for Rs 500 credited offer", "VM-HDFCBK"))
+    }
+
+    @Test
+    fun crossChannelDeduplicatorSuppressesNotificationAndSmsDuplicatesWithoutBlockingDistinctCustomers() {
+        val dedup = Deduplicator()
+        val baseTime = 1_700_000_000_000L
+
+        // 1. Notification ₹500 followed by Bank SMS ₹500 within 90s -> SMS rejected as duplicate
+        assertTrue(dedup.acceptCrossChannel(TransactionSource.NOTIFICATION, "500.00", "412345678901", baseTime))
+        assertFalse(dedup.acceptCrossChannel(TransactionSource.SMS, "500.00", null, baseTime + 15_000L))
+
+        // 2. Two distinct customers paying ₹500 via Notification within 90s -> both allowed
+        assertTrue(dedup.acceptCrossChannel(TransactionSource.NOTIFICATION, "500.00", "412345678902", baseTime + 20_000L))
+
+        // 3. Bank SMS ₹750 arrives first, delayed UPI notification arrives 30s later -> notification rejected
+        assertTrue(dedup.acceptCrossChannel(TransactionSource.SMS, "750.00", null, baseTime + 30_000L))
+        assertFalse(dedup.acceptCrossChannel(TransactionSource.NOTIFICATION, "750.00", null, baseTime + 60_000L))
+
+        // 4. Matching UTR/reference ID across channels within 5 min -> rejected even after 90s
+        assertTrue(dedup.acceptCrossChannel(TransactionSource.NOTIFICATION, "999.00", "UTR9988776655", baseTime + 100_000L))
+        assertFalse(dedup.acceptCrossChannel(TransactionSource.SMS, "999.00", "utr9988776655", baseTime + 250_000L))
     }
 }

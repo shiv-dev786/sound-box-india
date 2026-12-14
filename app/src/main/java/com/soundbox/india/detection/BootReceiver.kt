@@ -20,7 +20,11 @@ class BootReceiver : BroadcastReceiver() {
         container.appScope.launch {
             try {
                 val settings = container.settings.current()
+                SmsReceiverController.sync(context, settings.smsMode)
                 if (settings.alertsEnabled && MonitorController.canListen(context)) {
+                    MonitorController.requestRebind(context, force = true)
+                }
+                if (settings.alertsEnabled && MonitorController.canMonitor(context, settings.smsMode)) {
                     try {
                         MonitorController.start(context)
                     } catch (error: RuntimeException) {
@@ -31,7 +35,7 @@ class BootReceiver : BroadcastReceiver() {
             } catch (error: Exception) {
                 AppLog.warn("boot", "Boot handling failed", error)
             } finally {
-                pendingResult.finish()
+                runCatching { pendingResult.finish() }
             }
         }
     }

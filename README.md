@@ -106,3 +106,9 @@ Release builds enable R8 code minification (`isMinifyEnabled = true`) and resour
 ## Disclaimer
 
 **Sound Box India** is an independent, offline-first utility app built for Indian merchants. It is **not affiliated with** NPCI, Google Pay, PhonePe, Paytm, BHIM, or any bank. Voice announcements are generated locally from incoming UPI app notifications for counter convenience — always confirm final settlement inside your official bank or UPI app.
+
+---
+
+## 👨‍💻 Developer Credit
+
+**Made by Shiv Dev** • Repository: [`shiv-dev786/sound-box-india`](https://github.com/shiv-dev786/sound-box-india)

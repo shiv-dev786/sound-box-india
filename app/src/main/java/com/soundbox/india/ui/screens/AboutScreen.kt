@@ -82,6 +82,14 @@ fun AboutScreen(
                         color = NeonCyan,
                         textAlign = TextAlign.Center
                     )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Made by Shiv Dev",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
         }

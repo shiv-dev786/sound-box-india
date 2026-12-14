@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fingerprint
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -91,6 +93,7 @@ import com.soundbox.india.ui.theme.NavyDeep
 import com.soundbox.india.ui.theme.NavyMid
 import com.soundbox.india.ui.theme.OffWhiteBg
 import com.soundbox.india.ui.theme.RoyalBlue
+import com.soundbox.india.ui.theme.SaffronOrange
 import com.soundbox.india.ui.theme.SlatePrimary
 import com.soundbox.india.ui.theme.SlateSecondary
 import com.soundbox.india.ui.theme.SurfaceMuted
@@ -101,6 +104,8 @@ fun PrivacyScreen(
     transactionCount: Int,
     storageSizeLabel: String,
     listenerEnabled: Boolean,
+    smsPermissionGranted: Boolean = false,
+    batteryExempt: Boolean = true,
     savedFiles: List<SavedLocalFile>,
     updateState: UpdateState,
     securityAudit: SecurityAuditReport,
@@ -109,6 +114,8 @@ fun PrivacyScreen(
     onPersonalisedExperience: (Boolean) -> Unit,
     onDeviceOnlyBackup: (Boolean) -> Unit,
     onToggleAppLock: (Boolean) -> Unit,
+    onToggleBankSms: (Boolean) -> Unit = {},
+    onOpenBatterySettings: () -> Unit = {},
     onClearTransactionHistory: () -> Unit,
     onClearAlertHistory: () -> Unit,
     onOpenListenerSettings: () -> Unit,
@@ -508,10 +515,11 @@ fun PrivacyScreen(
             }
         }
 
-        // APP PERMISSIONS Section
+        // APP PERMISSIONS & BACKGROUND PROTECTION Section
         item(key = "privacy_permissions") {
+            val bankSmsActive = settings.smsMode && smsPermissionGranted
             Column(Modifier.padding(horizontal = 16.dp)) {
-                SectionLabel("App Permissions", modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+                SectionLabel("Permissions & Background Protection", modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
                 GlassCard(contentPadding = 16.dp) {
                     PermissionStatusRow(
                         icon = Icons.Filled.Notifications,
@@ -522,10 +530,77 @@ fun PrivacyScreen(
                         testTag = "perm_notifications_row"
                     )
                     HorizontalDivider(color = CardBorder)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (bankSmsActive) EmeraldSoft else SurfaceMuted),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Sms,
+                                contentDescription = null,
+                                tint = if (bankSmsActive) EmeraldGreen else SlateSecondary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "Bank SMS Alert Detector",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SlatePrimary
+                            )
+                            Text(
+                                text = "बैंक मैसेज से पेमेंट अलर्ट • Optional local-only backup (OFF by default)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateSecondary
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Box(modifier = Modifier.testTag("privacy_bank_sms_switch")) {
+                            NeonSwitch(
+                                checked = bankSmsActive,
+                                onCheckedChange = onToggleBankSms,
+                                activeColor = EmeraldGreen
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = CardBorder)
+                    PermissionStatusRow(
+                        icon = Icons.Filled.BatteryChargingFull,
+                        title = "Battery & Background Protection",
+                        subtitle = "बैटरी व बैकग्राउंड सेटिंग • Keep voice alerts active even when screen is off",
+                        allowed = batteryExempt,
+                        allowedLabel = "Unrestricted",
+                        deniedLabel = "Restricted",
+                        onClick = onOpenBatterySettings,
+                        testTag = "perm_battery_protection_row"
+                    )
+                    if (!batteryExempt) {
+                        Spacer(Modifier.height(6.dp))
+                        NeonOutlineButton(
+                            text = "Open Battery Optimization Settings",
+                            onClick = onOpenBatterySettings,
+                            tint = SaffronOrange,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("privacy_battery_settings_button")
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    HorizontalDivider(color = CardBorder)
                     PermissionStatusRow(
                         icon = Icons.Filled.Storage,
                         title = "Scoped Local Storage",
-                        subtitle = "Documents/SoundBoxIndia/ — zero SMS or broad storage permissions",
+                        subtitle = "Documents/SoundBoxIndia/ — 100% local, zero broad storage permissions",
                         allowed = true,
                         onClick = ::openAppDetailsSettings,
                         testTag = "perm_storage_row"
@@ -588,7 +663,7 @@ fun PrivacyScreen(
                             }
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "Made for Bharat's Shopkeepers 🇮🇳",
+                                text = "Made by Shiv Dev",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SlateSecondary
                             )
@@ -610,7 +685,7 @@ fun PrivacyScreen(
                             onClick = { showTermsDialog = true }
                         )
                         Text(
-                            text = "Made in India",
+                            text = "Made by Shiv Dev",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = EmeraldGreen
@@ -718,6 +793,8 @@ private fun PermissionStatusRow(
     title: String,
     subtitle: String,
     allowed: Boolean,
+    allowedLabel: String = "Allowed",
+    deniedLabel: String = "Not Given",
     onClick: () -> Unit,
     testTag: String
 ) {
@@ -764,7 +841,7 @@ private fun PermissionStatusRow(
             border = BorderStroke(1.dp, if (allowed) EmeraldBorder else CardBorder)
         ) {
             Text(
-                text = if (allowed) "Allowed" else "Not Given",
+                text = if (allowed) allowedLabel else deniedLabel,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = if (allowed) EmeraldGreen else SlateSecondary,

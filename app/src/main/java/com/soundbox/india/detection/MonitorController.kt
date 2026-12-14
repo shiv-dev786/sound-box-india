@@ -52,6 +52,9 @@ object MonitorController {
         }.getOrDefault(false)
     }
 
+    fun canMonitor(context: Context, smsMode: Boolean): Boolean =
+        canListen(context) || (smsMode && SmsReceiverController.hasReceiveSmsPermission(context))
+
     fun listenerSettingsIntent(context: Context): Intent =
         Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -80,12 +83,23 @@ object MonitorController {
         AppLog.warn("monitor", "Could not check battery optimization state", error)
     }.getOrDefault(true)
 
+    fun appDetailsSettingsIntent(context: Context): Intent =
+        Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            android.net.Uri.fromParts("package", context.packageName, null)
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
     /**
-     * Opens the system battery-optimisation list. The per-app request intent would require
-     * REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, a Play-policy-restricted permission, so the user is
-     * taken to the standard settings screen instead.
+     * Opens the system battery-optimisation list so the user can choose Unrestricted / Don't optimize.
+     * Avoids REQUEST_IGNORE_BATTERY_OPTIMIZATIONS (a Play-policy-restricted permission) and falls
+     * back cleanly to App Details if an OEM hides the standard battery optimization screen.
      */
-    fun batteryOptimizationIntent(context: Context): Intent =
-        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+    fun batteryOptimizationIntent(context: Context): Intent {
+        val primary = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val resolvable = runCatching {
+            primary.resolveActivity(context.packageManager) != null
+        }.getOrDefault(true)
+        return if (resolvable) primary else appDetailsSettingsIntent(context)
+    }
 }

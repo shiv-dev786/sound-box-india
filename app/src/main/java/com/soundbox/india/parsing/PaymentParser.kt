@@ -143,7 +143,7 @@ class PaymentParser(private val config: ParsingConfig) {
         AppLog.warn("parser", "Safe parse failure for $packageName", error)
     }.getOrNull()
 
-    fun parseSms(rawText: String): ParsedPayment? = runCatching {
+    fun parseSms(rawText: String, sender: String = ""): ParsedPayment? = runCatching {
         val text = TextNormalizer.normalize(rawText)
         if (text.length < 4) return@runCatching null
         val lower = text.lowercase(Locale.ROOT)
@@ -157,10 +157,41 @@ class PaymentParser(private val config: ParsingConfig) {
         if (config.debitKeywords.any { lower.contains(it) }) return@runCatching null
         if (NEGATED_CREDIT.any { lower.contains(it) }) return@runCatching null
         val amount = extractGenericAmount(text) ?: return@runCatching null
-        ParsedPayment(amount, extractGenericPayer(text), "Bank SMS", Confidence.MEDIUM, extractReferenceId(text))
+        val bankLabel = bankDisplayName(sender)
+        ParsedPayment(amount, extractGenericPayer(text), bankLabel, Confidence.MEDIUM, extractReferenceId(text))
     }.onFailure { error ->
         AppLog.warn("parser", "Safe SMS parse failure", error)
     }.getOrNull()
+
+    fun bankDisplayName(sender: String): String {
+        val normalized = sender.uppercase(Locale.ROOT).replace("*", "").trim()
+        if (normalized.isEmpty()) return "Bank SMS"
+        return when {
+            normalized.contains("HDFC") -> "HDFC Bank SMS"
+            normalized.contains("ICICI") -> "ICICI Bank SMS"
+            normalized.contains("SBI") -> "SBI Bank SMS"
+            normalized.contains("AXIS") -> "Axis Bank SMS"
+            normalized.contains("KOTAK") || normalized.contains("KMBL") -> "Kotak Bank SMS"
+            normalized.contains("YESB") -> "Yes Bank SMS"
+            normalized.contains("INDUS") || normalized.contains("INDBNK") -> "IndusInd Bank SMS"
+            normalized.contains("IDFC") -> "IDFC Bank SMS"
+            normalized.contains("PNB") -> "PNB Bank SMS"
+            normalized.contains("BOB") || normalized.contains("BARODA") -> "Bank of Baroda SMS"
+            normalized.contains("CANB") || normalized.contains("CANARA") -> "Canara Bank SMS"
+            normalized.contains("UNION") || normalized.contains("UBIN") -> "Union Bank SMS"
+            normalized.contains("BOI") -> "Bank of India SMS"
+            normalized.contains("FED") -> "Federal Bank SMS"
+            normalized.contains("RBL") -> "RBL Bank SMS"
+            normalized.contains("AUBANK") || normalized.contains("AUSFBL") -> "AU Bank SMS"
+            normalized.contains("AIRBNK") -> "Airtel Bank SMS"
+            normalized.contains("PAYTM") || normalized.contains("PYTM") -> "Paytm Bank SMS"
+            normalized.contains("PHNPAY") || normalized.contains("PHONEPE") -> "PhonePe SMS"
+            normalized.contains("GPAY") || normalized.contains("GOOGLEPAY") -> "Google Pay SMS"
+            normalized.contains("BHIM") -> "BHIM UPI SMS"
+            normalized.contains("BHARATPE") || normalized.contains("BHRTPE") -> "BharatPe SMS"
+            else -> "Bank SMS"
+        }
+    }
 
     fun isKnownBankSender(sender: String): Boolean {
         val normalized = sender.uppercase(Locale.ROOT).replace("*", "")

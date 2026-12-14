@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Optional fallback: requested at runtime only if user explicitly enables Bank SMS Detector. -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_SMS" />
     <!-- Network is used only for the optional user-initiated update check. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
@@ -73,6 +76,17 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="payment alert monitoring" />
         </service>
+
+        <!-- Disabled by default; enabled dynamically only when the user opts in to Bank SMS Detector. -->
+        <receiver
+            android:name=".detection.BankSmsReceiver"
+            android:enabled="false"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".detection.BootReceiver"

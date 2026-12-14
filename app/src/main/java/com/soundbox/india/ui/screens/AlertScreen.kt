@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Fullscreen
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
@@ -115,8 +117,13 @@ private const val TEST_CLICK_DEBOUNCE_MS = 1_000L
 fun AlertScreen(
     settings: AppSettings,
     listenerEnabled: Boolean,
+    smsPermissionGranted: Boolean = false,
+    batteryExempt: Boolean = true,
     fullScreenIntentAllowed: Boolean = true,
     onToggleAnnouncementSound: (Boolean) -> Unit,
+    onToggleBankSms: (Boolean) -> Unit = {},
+    onOpenBatterySettings: () -> Unit = {},
+    onOpenAppInfoSettings: () -> Unit = {},
     onToggleFullScreenPopup: (Boolean) -> Unit,
     onSelectPopupAutoDismiss: (PopupAutoDismiss) -> Unit,
     onOpenFullScreenIntentSettings: () -> Unit,
@@ -481,6 +488,195 @@ fun AlertScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("allow_fullscreen_intent_button")
+                        )
+                    }
+                }
+            }
+        }
+
+        // Card 1C — Bank SMS Alert Detector (Optional Local Fallback, OFF by Default)
+        item(key = "alert_bank_sms_card") {
+            val bankSmsActive = settings.smsMode && smsPermissionGranted
+            GlassCard(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                contentPadding = 16.dp
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (bankSmsActive) EmeraldSoft else SurfaceMuted),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Sms,
+                            contentDescription = null,
+                            tint = if (bankSmsActive) EmeraldGreen else SlateSecondary
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Bank SMS Alert Detector",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = SlatePrimary
+                        )
+                        Text(
+                            text = "बैंक मैसेज से पेमेंट अलर्ट",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateSecondary
+                        )
+                    }
+                    Box(modifier = Modifier.testTag("bank_sms_detector_switch")) {
+                        NeonSwitch(
+                            checked = bankSmsActive,
+                            onCheckedChange = onToggleBankSms,
+                            activeColor = EmeraldGreen
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (bankSmsActive) EmeraldSoft else OffWhiteBg,
+                    border = BorderStroke(1.dp, if (bankSmsActive) EmeraldBorder else CardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (bankSmsActive) Icons.Filled.CheckCircle else Icons.Filled.Info,
+                            contentDescription = null,
+                            tint = if (bankSmsActive) EmeraldGreen else RoyalBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (bankSmsActive) {
+                                "Active — reads incoming bank credit SMS locally as backup if GPay/PhonePe notifications are delayed (auto-skips duplicates)."
+                            } else {
+                                "OFF by default. Turn ON as a 100% local backup if UPI app notifications are missed. SMS permission is requested only when enabled."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = if (bankSmsActive) EmeraldGreen else SlateSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        // Card 1D — Battery & Background Protection
+        item(key = "alert_battery_protection_card") {
+            GlassCard(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                contentPadding = 16.dp
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (batteryExempt) EmeraldSoft else SaffronSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.BatteryChargingFull,
+                            contentDescription = null,
+                            tint = if (batteryExempt) EmeraldGreen else SaffronOrange
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Battery & Background Protection",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = SlatePrimary
+                        )
+                        Text(
+                            text = "बैटरी व बैकग्राउंड सेटिंग",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateSecondary
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (batteryExempt) EmeraldSoft else SaffronSoft,
+                        border = BorderStroke(1.dp, if (batteryExempt) EmeraldBorder else SaffronBorder)
+                    ) {
+                        Text(
+                            text = if (batteryExempt) "Unrestricted ✓" else "Restricted",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (batteryExempt) EmeraldGreen else SaffronOrange,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Text(
+                    text = if (batteryExempt) {
+                        "Background protection is enabled. Voice announcements continue reliably even with the screen locked or status-bar alerts cleared."
+                    } else {
+                        "Android battery saver may pause payment voice alerts in the background. Set Battery usage to Unrestricted so every payment announces."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SlateSecondary
+                )
+
+                Spacer(Modifier.height(12.dp))
+
+                NeonOutlineButton(
+                    text = if (batteryExempt) {
+                        "Manage Battery Optimization Settings"
+                    } else {
+                        "Disable Battery Restrictions (Recommended)"
+                    },
+                    onClick = onOpenBatterySettings,
+                    tint = if (batteryExempt) RoyalBlue else SaffronOrange,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("alert_battery_settings_button")
+                )
+
+                if (!batteryExempt) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onOpenAppInfoSettings)
+                            .padding(vertical = 6.dp, horizontal = 4.dp)
+                            .testTag("alert_app_info_battery_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "MIUI / Samsung / Vivo? Open App Info → Battery",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RoyalBlue
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = RoyalBlue,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

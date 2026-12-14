@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -110,7 +111,8 @@ fun HistoryScreen(
     onBackupNow: () -> Unit,
     onRefreshSavedFiles: () -> Unit,
     onOpenSavedFile: (SavedLocalFile) -> Unit,
-    onDeleteSavedFile: (SavedLocalFile) -> Unit
+    onDeleteSavedFile: (SavedLocalFile) -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
     var selectedRange by remember { mutableStateOf(HistoryRange.TODAY) }
@@ -257,6 +259,19 @@ fun HistoryScreen(
                                 }
                             )
                         }
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("history_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = "Open Settings",
+                            tint = Color.White
+                        )
                     }
                 }
             }

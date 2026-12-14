@@ -41,11 +41,9 @@ import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -79,6 +77,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -100,6 +99,7 @@ import com.soundbox.india.data.SavedLocalFile
 import com.soundbox.india.detection.AppLifecycleTracker
 import com.soundbox.india.detection.MonitorController
 import com.soundbox.india.detection.PaymentPopupNotifier
+import com.soundbox.india.detection.SmsReceiverController
 import com.soundbox.india.domain.PdfReportGenerator
 import com.soundbox.india.domain.UpiQrGenerator
 import com.soundbox.india.ui.AppViewModel
@@ -207,7 +207,6 @@ private data class Tab(
 
 private val tabs = listOf(
     Tab("home", "Home", "Home", Icons.Filled.Home, Icons.Outlined.Home),
-    Tab("alerts", "Alert", "Alert", Icons.Filled.Notifications, Icons.Outlined.Notifications),
     Tab(
         "history",
         "History",
@@ -215,7 +214,7 @@ private val tabs = listOf(
         Icons.AutoMirrored.Filled.ReceiptLong,
         Icons.AutoMirrored.Outlined.ReceiptLong
     ),
-    Tab("privacy", "Privacy", "Privacy Settings", Icons.Filled.Shield, Icons.Outlined.Shield)
+    Tab("settings", "Settings", "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
 )
 
 @Composable
@@ -449,6 +448,9 @@ private fun MainScaffold(
     val staff by viewModel.staff.collectAsStateWithLifecycle()
     val listenerEnabled by viewModel.listenerEnabled.collectAsStateWithLifecycle()
     val listenerConnected by viewModel.listenerConnected.collectAsStateWithLifecycle()
+    val monitorServiceRunning by viewModel.monitorServiceRunning.collectAsStateWithLifecycle()
+    val batteryExempt by viewModel.batteryExempt.collectAsStateWithLifecycle()
+    val smsPermissionGranted by viewModel.smsPermissionGranted.collectAsStateWithLifecycle()
     val lastEvent by viewModel.lastEvent.collectAsStateWithLifecycle()
     val customApps by viewModel.customApps.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
@@ -460,10 +462,122 @@ private fun MainScaffold(
     val startupWarnings by viewModel.startupWarnings.collectAsStateWithLifecycle()
     val activePopup by viewModel.activePopup.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val activity = context as? FragmentActivity
+    val lifecycleOwner = LocalLifecycleOwner.current
     val signerSha256 = remember { ApkVerifier.installedSignerSha256(context) }
 
     var verifiedBackupDialog by remember { mutableStateOf<EncryptedBackupSummary?>(null) }
     var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
+    var smsPermissionDeniedMessage by remember { mutableStateOf<String?>(null) }
+    var pendingEnableSmsOnResume by rememberSaveable { mutableStateOf(false) }
+
+    // Requested ONLY when the user explicitly toggles Bank SMS Alert Detector ON.
+    val smsPermissionsLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = SmsReceiverController.hasSmsPermissions(context) ||
+            (results[Manifest.permission.RECEIVE_SMS] == true && results[Manifest.permission.READ_SMS] == true)
+        if (granted) {
+            smsPermissionDeniedMessage = null
+            pendingEnableSmsOnResume = false
+            viewModel.setSmsMode(true)
+            viewModel.refreshPermissions()
+            Toast.makeText(
+                context,
+                "Bank SMS Alert Detector enabled ✓",
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            viewModel.setSmsMode(false)
+            viewModel.refreshPermissions()
+            val canAskAgain = activity != null && (
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECEIVE_SMS) ||
+                    ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.READ_SMS)
+                )
+            smsPermissionDeniedMessage = if (canAskAgain) {
+                "SMS permission was not granted. Turn the toggle ON again to allow SMS, or open App Info → Permissions to enable it manually."
+            } else {
+                "SMS permission is blocked or permanently denied. Tap below to open App Info → Permissions → SMS → Allow (on Android 13+, tap ⋮ → Allow restricted settings first if needed)."
+            }
+            Toast.makeText(
+                context,
+                "SMS permission denied — tap 'Open App Info → Permissions' to allow manually.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    // Recheck SMS permission on every ON_RESUME so manual changes in App Info sync immediately.
+    DisposableEffect(lifecycleOwner, settings.smsMode, pendingEnableSmsOnResume) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowHasSms = SmsReceiverController.hasSmsPermissions(context)
+                viewModel.refreshPermissions()
+                if (nowHasSms) {
+                    smsPermissionDeniedMessage = null
+                    if (pendingEnableSmsOnResume) {
+                        pendingEnableSmsOnResume = false
+                        viewModel.setSmsMode(true)
+                        Toast.makeText(
+                            context,
+                            "Bank SMS Alert Detector enabled ✓",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                } else if (settings.smsMode) {
+                    viewModel.setSmsMode(false)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun handleToggleBankSms(enable: Boolean) {
+        if (!enable) {
+            smsPermissionDeniedMessage = null
+            pendingEnableSmsOnResume = false
+            viewModel.setSmsMode(false)
+            Toast.makeText(context, "Bank SMS Alert Detector turned OFF", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (SmsReceiverController.hasSmsPermissions(context)) {
+            smsPermissionDeniedMessage = null
+            pendingEnableSmsOnResume = false
+            viewModel.setSmsMode(true)
+            Toast.makeText(context, "Bank SMS Alert Detector enabled ✓", Toast.LENGTH_SHORT).show()
+        } else {
+            runCatching {
+                smsPermissionsLauncher.launch(SmsReceiverController.REQUIRED_PERMISSIONS)
+            }.onFailure { error ->
+                AppLog.warn("sms", "Could not launch SMS permission prompt", error)
+                viewModel.setSmsMode(false)
+                smsPermissionDeniedMessage =
+                    "Could not open the system SMS prompt directly. Tap below to allow SMS in App Info → Permissions."
+            }
+        }
+    }
+
+    fun openBatterySettings() {
+        runCatching {
+            context.startActivity(MonitorController.batteryOptimizationIntent(context))
+        }.onFailure {
+            runCatching {
+                context.startActivity(MonitorController.appDetailsSettingsIntent(context))
+            }
+        }
+    }
+
+    fun openAppDetailsSettings() {
+        runCatching {
+            context.startActivity(MonitorController.appDetailsSettingsIntent(context))
+        }
+    }
+
+    fun openSmsAppDetailsSettings() {
+        pendingEnableSmsOnResume = true
+        openAppDetailsSettings()
+    }
 
     LaunchedEffect(requestedRoute) {
         if (!requestedRoute.isNullOrBlank()) {
@@ -492,8 +606,9 @@ private fun MainScaffold(
         }
     }
 
-    LaunchedEffect(listenerEnabled, settings.alertsEnabled, settings.onboardingComplete) {
-        if (listenerEnabled && settings.alertsEnabled && settings.onboardingComplete) {
+    LaunchedEffect(listenerEnabled, settings.smsMode, smsPermissionGranted, settings.alertsEnabled, settings.onboardingComplete) {
+        val canMonitor = listenerEnabled || (settings.smsMode && smsPermissionGranted)
+        if (canMonitor && settings.alertsEnabled && settings.onboardingComplete) {
             viewModel.startMonitoring()
         }
     }
@@ -606,24 +721,10 @@ private fun MainScaffold(
                     settings = settings,
                     transactions = transactions,
                     listenerEnabled = listenerEnabled,
-                    listenerConnected = listenerConnected,
-                    lastEvent = lastEvent,
-                    audioOutput = audioOutput,
+                    smsActive = settings.smsMode && smsPermissionGranted,
                     onOpenHistory = { navController.go("history") },
-                    onOpenAlerts = { navController.go("alerts") },
-                    onTestSound = { viewModel.testAnnouncement() },
-                    onEnableMonitoring = {
-                        if (viewModel.listenerEnabled.value) {
-                            viewModel.startMonitoring()
-                        } else {
-                            runCatching {
-                                context.startActivity(MonitorController.listenerSettingsIntent(context))
-                            }
-                        }
-                    },
+                    onOpenSettings = { navController.go("settings") },
                     onReplay = { viewModel.replayAnnouncement(it) },
-                    onVolumeChange = { viewModel.setAnnouncementVolume(it) },
-                    onLanguageSelect = { viewModel.setLanguage(it) },
                     onSaveShopProfile = { shopName, location ->
                         viewModel.setShopName(shopName)
                         viewModel.setProfileName(shopName)
@@ -663,48 +764,6 @@ private fun MainScaffold(
                             )
                         }
                     }
-                )
-            }
-
-            composable("alerts") {
-                AlertScreen(
-                    settings = settings,
-                    listenerEnabled = listenerEnabled,
-                    fullScreenIntentAllowed = fullScreenIntentAllowed,
-                    onToggleAnnouncementSound = { enabled ->
-                        viewModel.setAlertsEnabled(enabled)
-                        viewModel.setMuted(!enabled)
-                        viewModel.setMerchantEnabled(enabled)
-                    },
-                    onToggleFullScreenPopup = { viewModel.setFullScreenPopupEnabled(it) },
-                    onSelectPopupAutoDismiss = { viewModel.setPopupAutoDismiss(it) },
-                    onOpenFullScreenIntentSettings = {
-                        runCatching {
-                            context.startActivity(PaymentPopupNotifier.fullScreenIntentSettings(context))
-                        }
-                    },
-                    onVolumeChange = { viewModel.setAnnouncementVolume(it) },
-                    onToggleUltraLoudMode = { viewModel.setUltraLoudMode(it) },
-                    onLanguageSelect = { viewModel.setLanguage(it) },
-                    onVoiceGenderSelect = { viewModel.setVoiceGender(it) },
-                    onSpeechRateChange = { viewModel.setSpeechRate(it) },
-                    onSelectPreset = { viewModel.setAnnouncementPreset(it) },
-                    onToggleBlock = { block, enabled -> viewModel.toggleAnnouncementBlock(block, enabled) },
-                    onMoveBlockUp = { viewModel.moveAnnouncementBlockUp(it) },
-                    onMoveBlockDown = { viewModel.moveAnnouncementBlockDown(it) },
-                    onSaveShopName = { name ->
-                        viewModel.setShopName(name)
-                        viewModel.setProfileName(name)
-                    },
-                    onSaveThankYou = { viewModel.setThankYouMessage(it) },
-                    onTestSound = { viewModel.testAnnouncement() },
-                    onOpenListenerSettings = {
-                        runCatching {
-                            context.startActivity(MonitorController.listenerSettingsIntent(context))
-                        }
-                    },
-                    onOpenApps = { navController.navigate("apps") },
-                    onOpenCustomTemplates = { navController.navigate("payment-announcement") }
                 )
             }
 
@@ -753,23 +812,76 @@ private fun MainScaffold(
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
-                    }
+                    },
+                    onOpenSettings = { navController.go("settings") }
                 )
             }
 
-            composable("privacy") {
-                PrivacyScreen(
+            composable("settings") {
+                SettingsScreen(
                     settings = settings,
+                    listenerEnabled = listenerEnabled,
+                    listenerConnected = listenerConnected,
+                    monitorServiceRunning = monitorServiceRunning,
+                    smsPermissionGranted = smsPermissionGranted,
+                    smsPermissionDeniedMessage = smsPermissionDeniedMessage,
+                    batteryExempt = batteryExempt,
+                    fullScreenIntentAllowed = fullScreenIntentAllowed,
+                    audioOutput = audioOutput,
+                    lastEvent = lastEvent,
                     transactionCount = transactions.size,
                     storageSizeLabel = storageSizeLabel,
-                    listenerEnabled = listenerEnabled,
                     savedFiles = savedFiles,
                     updateState = updateState,
                     securityAudit = securityAudit,
                     onBack = { navController.go("home") },
-                    onShareAnonymousUsage = { viewModel.setShareAnonymousUsage(it) },
-                    onPersonalisedExperience = { viewModel.setPersonalisedExperience(it) },
-                    onDeviceOnlyBackup = { viewModel.setDeviceOnlyBackup(it) },
+                    onEnableMonitoring = {
+                        if (viewModel.listenerEnabled.value) {
+                            viewModel.startMonitoring()
+                        } else {
+                            runCatching {
+                                context.startActivity(MonitorController.listenerSettingsIntent(context))
+                            }
+                        }
+                    },
+                    onTestSound = { viewModel.testAnnouncement() },
+                    onOpenListenerSettings = {
+                        runCatching {
+                            context.startActivity(MonitorController.listenerSettingsIntent(context))
+                        }
+                    },
+                    onToggleBankSms = { enable -> handleToggleBankSms(enable) },
+                    onOpenSmsAppSettings = { openSmsAppDetailsSettings() },
+                    onOpenBatterySettings = { openBatterySettings() },
+                    onOpenAppInfoSettings = { openAppDetailsSettings() },
+                    onToggleAnnouncementSound = { enabled ->
+                        viewModel.setAlertsEnabled(enabled)
+                        viewModel.setMuted(!enabled)
+                        viewModel.setMerchantEnabled(enabled)
+                    },
+                    onToggleFullScreenPopup = { viewModel.setFullScreenPopupEnabled(it) },
+                    onSelectPopupAutoDismiss = { viewModel.setPopupAutoDismiss(it) },
+                    onOpenFullScreenIntentSettings = {
+                        runCatching {
+                            context.startActivity(PaymentPopupNotifier.fullScreenIntentSettings(context))
+                        }
+                    },
+                    onVolumeChange = { viewModel.setAnnouncementVolume(it) },
+                    onToggleUltraLoudMode = { viewModel.setUltraLoudMode(it) },
+                    onLanguageSelect = { viewModel.setLanguage(it) },
+                    onVoiceGenderSelect = { viewModel.setVoiceGender(it) },
+                    onSpeechRateChange = { viewModel.setSpeechRate(it) },
+                    onSelectPreset = { viewModel.setAnnouncementPreset(it) },
+                    onToggleBlock = { block, enabled -> viewModel.toggleAnnouncementBlock(block, enabled) },
+                    onMoveBlockUp = { viewModel.moveAnnouncementBlockUp(it) },
+                    onMoveBlockDown = { viewModel.moveAnnouncementBlockDown(it) },
+                    onSaveShopName = { name ->
+                        viewModel.setShopName(name)
+                        viewModel.setProfileName(name)
+                    },
+                    onSaveThankYou = { viewModel.setThankYouMessage(it) },
+                    onOpenApps = { navController.navigate("apps") },
+                    onOpenCustomTemplates = { navController.navigate("payment-announcement") },
                     onToggleAppLock = { enable ->
                         if (!enable) {
                             viewModel.setAppLockEnabled(false)
@@ -778,13 +890,9 @@ private fun MainScaffold(
                             onRequestEnableAppLock()
                         }
                     },
-                    onClearTransactionHistory = { viewModel.clearTransactions() },
-                    onClearAlertHistory = { viewModel.clearAlertHistory() },
-                    onOpenListenerSettings = {
-                        runCatching {
-                            context.startActivity(MonitorController.listenerSettingsIntent(context))
-                        }
-                    },
+                    onShareAnonymousUsage = { viewModel.setShareAnonymousUsage(it) },
+                    onPersonalisedExperience = { viewModel.setPersonalisedExperience(it) },
+                    onDeviceOnlyBackup = { viewModel.setDeviceOnlyBackup(it) },
                     onBackupNow = {
                         viewModel.backupTransactionsNow { ok ->
                             Toast.makeText(
@@ -805,6 +913,9 @@ private fun MainScaffold(
                             ).show()
                         }
                     },
+                    onClearTransactionHistory = { viewModel.clearTransactions() },
+                    onClearAlertHistory = { viewModel.clearAlertHistory() },
+                    onResetApp = { viewModel.resetEverything() },
                     onCheckForUpdates = {
                         dismissedUpdateTag = null
                         viewModel.checkForUpdates()
@@ -819,27 +930,13 @@ private fun MainScaffold(
                 )
             }
 
-            composable("settings") {
-                Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                    SettingsScreen(
-                        settings = settings,
-                        listenerEnabled = listenerEnabled,
-                        customAppsCount = customApps.size,
-                        updateConfigured = viewModel.updateConfigured,
-                        onSaveName = { viewModel.setProfileName(it) },
-                        onOpenVoice = { navController.navigate("voice") },
-                        onOpenPaymentAnnouncement = { navController.navigate("payment-announcement") },
-                        onOpenApps = { navController.navigate("apps") },
-                        onOpenAlerts = { navController.go("alerts") },
-                        onOpenPrivacy = { navController.go("privacy") },
-                        onOpenReports = { navController.navigate("reports") },
-                        onOpenTeam = { navController.navigate("team") },
-                        onOpenUpdate = { navController.navigate("update") },
-                        onOpenAbout = { navController.navigate("about") },
-                        onClearTransactions = { viewModel.clearTransactions() },
-                        onReset = { viewModel.resetEverything() }
-                    )
-                }
+            // Legacy deep-link compatibility routes redirect smoothly into unified Settings
+            composable("alerts") {
+                LaunchedEffect(Unit) { navController.go("settings") }
+            }
+
+            composable("privacy") {
+                LaunchedEffect(Unit) { navController.go("settings") }
             }
 
             composable("voice") {

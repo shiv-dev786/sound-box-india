@@ -148,19 +148,22 @@ class DetectionPipeline(
     }
 
     suspend fun handleSms(sender: String, body: String, timestamp: Long): Boolean {
-        val current = settings.current()
+        val current = runCatching { settings.current() }.getOrElse { error ->
+            AppLog.warn("detection", "Could not read settings during SMS check", error)
+            AppSettings()
+        }
         if (!current.alertsEnabled || !current.smsMode) return false
         if (!parser.isKnownBankSender(sender)) return false
-        val parsed = parser.parseSms(body) ?: return false
+        val parsed = parser.parseSms(body, sender) ?: return false
         return record(
             amount = parsed.amount,
             payer = parsed.payerName,
-            appName = "Bank SMS",
+            appName = parsed.appName,
             referenceId = parsed.referenceId,
             timestamp = timestamp,
             source = TransactionSource.SMS,
             settingsSnapshot = current,
-            keyPrefix = "sms:$sender"
+            keyPrefix = "sms:${sender.uppercase()}"
         )
     }
 
@@ -174,10 +177,18 @@ class DetectionPipeline(
         settingsSnapshot: AppSettings,
         keyPrefix: String
     ): Boolean = recordMutex.withLock {
-        val key = "$keyPrefix|${amount.stripTrailingZeros().toPlainString()}|" +
-            "${payer.lowercase()}|${timestamp / 120_000L}"
+        val normalizedAmount = amount.stripTrailingZeros().toPlainString()
+        val key = "$keyPrefix|$normalizedAmount|${payer.lowercase()}|${timestamp / 120_000L}"
         if (!deduplicator.accept(key, timestamp)) {
             _lastEvent.value = "Duplicate ignored"
+            return@withLock false
+        }
+        if (!deduplicator.acceptCrossChannel(source, normalizedAmount, referenceId, timestamp)) {
+            _lastEvent.value = if (source == TransactionSource.SMS) {
+                "Bank SMS matched recent UPI alert (duplicate skipped)"
+            } else {
+                "Duplicate ignored"
+            }
             return@withLock false
         }
 
