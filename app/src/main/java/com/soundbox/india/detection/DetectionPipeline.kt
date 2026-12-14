@@ -1,6 +1,7 @@
 package com.soundbox.india.detection
 
 import android.content.Context
+import com.soundbox.india.core.common.AppLog
 import com.soundbox.india.core.common.sha256
 import com.soundbox.india.core.model.AppSettings
 import com.soundbox.india.core.model.PaymentPopupEvent
@@ -9,6 +10,7 @@ import com.soundbox.india.core.model.TransactionSource
 import com.soundbox.india.data.CustomAppRepository
 import com.soundbox.india.data.LocalStorageManager
 import com.soundbox.india.data.SettingsRepository
+import com.soundbox.india.data.TransactionInsertResult
 import com.soundbox.india.data.TransactionRepository
 import com.soundbox.india.parsing.Deduplicator
 import com.soundbox.india.parsing.PaymentParser
@@ -54,7 +56,7 @@ class DetectionPipeline(
     private var customAppsLoaded = false
 
     suspend fun refreshCustomApps() {
-        val loaded = customApps.snapshot()
+        val loaded = runCatching { customApps.snapshot() }.getOrDefault(emptyMap())
         cachedCustomApps = loaded
         customAppsLoaded = true
     }
@@ -66,6 +68,12 @@ class DetectionPipeline(
     fun isSupportedPackage(packageName: String): Boolean {
         if (!customAppsLoaded) return true
         return parser.isSupported(packageName, cachedCustomApps.keys)
+    }
+
+    fun reportNonFatalNotice(message: String) {
+        if (message.isNotBlank()) {
+            _lastEvent.value = message
+        }
     }
 
     fun dismissPopup() {
@@ -84,9 +92,16 @@ class DetectionPipeline(
         title: String?,
         text: String?,
         bigText: String?,
-        postedAt: Long
+        postedAt: Long,
+        titleBig: String? = null,
+        subText: String? = null,
+        textLines: List<String> = emptyList(),
+        tickerText: String? = null
     ): Boolean {
-        val current = settings.current()
+        val current = runCatching { settings.current() }.getOrElse { error ->
+            AppLog.warn("detection", "Could not read settings; using safe defaults", error)
+            AppSettings()
+        }
         if (!current.alertsEnabled) return false
         // App-wise control: a disabled app is ignored even though it is supported.
         if (packageName in current.disabledApps) return false
@@ -94,20 +109,32 @@ class DetectionPipeline(
         val appMap = if (customAppsLoaded) {
             cachedCustomApps
         } else {
-            customApps.snapshot().also { loaded ->
+            runCatching { customApps.snapshot() }.getOrDefault(emptyMap()).also { loaded ->
                 cachedCustomApps = loaded
                 customAppsLoaded = true
             }
         }
         if (!parser.isSupported(packageName, appMap.keys)) return false
 
-        val combined = listOfNotNull(title, text, bigText)
-            .filter { it.isNotBlank() }
-            .joinToString(" ")
-            .trim()
+        val combined = NotificationTextExtractor.combine(
+            title = title,
+            text = text,
+            bigText = bigText,
+            titleBig = titleBig,
+            subText = subText,
+            textLines = textLines,
+            tickerText = tickerText
+        )
         if (combined.isBlank()) return false
 
-        val parsed = parser.parse(packageName, combined, appMap) ?: return false
+        val parsed = parser.parse(packageName, combined, appMap)
+        if (parsed == null) {
+            if (parser.looksLikePaymentAttempt(combined)) {
+                val appLabel = parser.appDisplayName(packageName, appMap)
+                _lastEvent.value = "Payment alert from $appLabel could not be read (unsupported format)"
+            }
+            return false
+        }
         return record(
             amount = parsed.amount,
             payer = parsed.payerName,
@@ -163,58 +190,67 @@ class DetectionPipeline(
             timestamp = timestamp,
             source = source
         )
-        val added = transactions.add(transaction)
-        if (added) {
-            _lastEvent.value = "₹${amount.stripTrailingZeros().toPlainString()} from $payer ($appName)"
-            val announcementText = MerchantAnnouncementComposer.composeFromSettings(
+        val insertResult = transactions.insert(transaction)
+        if (insertResult == TransactionInsertResult.DUPLICATE) {
+            _lastEvent.value = "Duplicate ignored"
+            return@withLock false
+        }
+
+        val amountStr = amount.stripTrailingZeros().toPlainString()
+        _lastEvent.value = if (insertResult == TransactionInsertResult.INSERTED) {
+            "₹$amountStr from $payer ($appName)"
+        } else {
+            "₹$amountStr announced from $payer ($appName)"
+        }
+
+        val announcementText = MerchantAnnouncementComposer.composeFromSettings(
+            amount = amount,
+            settings = settingsSnapshot,
+            appName = appName,
+            payerName = payer,
+            timestampMs = timestamp
+        )
+        val willSpeak = !settingsSnapshot.muted && settingsSnapshot.merchantEnabled
+        announcements.enqueueText(announcementText, settingsSnapshot.language, amount)
+
+        // Trigger Full-Screen Payment Pop-Up (strictly for real incoming payments when enabled).
+        if (settingsSnapshot.fullScreenPopupEnabled) {
+            val popupEvent = PaymentPopupEvent(
+                eventId = transaction.transactionId,
                 amount = amount,
-                settings = settingsSnapshot,
-                appName = appName,
                 payerName = payer,
-                timestampMs = timestamp
+                upiApp = appName,
+                timestamp = timestamp,
+                referenceId = referenceId,
+                announcementText = announcementText,
+                language = settingsSnapshot.language,
+                ultraLoudMode = settingsSnapshot.ultraLoudMode,
+                soundPlayed = willSpeak
             )
-            val willSpeak = !settingsSnapshot.muted && settingsSnapshot.merchantEnabled
-            announcements.enqueueText(announcementText, settingsSnapshot.language, amount)
-
-            // Trigger Full-Screen Payment Pop-Up (strictly for real incoming payments when enabled).
-            if (settingsSnapshot.fullScreenPopupEnabled) {
-                val popupEvent = PaymentPopupEvent(
-                    eventId = transaction.transactionId,
-                    amount = amount,
-                    payerName = payer,
-                    upiApp = appName,
-                    timestamp = timestamp,
-                    referenceId = referenceId,
-                    announcementText = announcementText,
-                    language = settingsSnapshot.language,
-                    ultraLoudMode = settingsSnapshot.ultraLoudMode,
-                    soundPlayed = willSpeak
+            _activePopup.value = popupEvent
+            if (!AppLifecycleTracker.isMainForeground) {
+                PaymentPopupNotifier.showFullScreenPaymentAlert(
+                    context = context,
+                    event = popupEvent,
+                    autoDismissSeconds = settingsSnapshot.popupAutoDismiss.seconds
                 )
-                _activePopup.value = popupEvent
-                if (!AppLifecycleTracker.isMainForeground) {
-                    PaymentPopupNotifier.showFullScreenPaymentAlert(
-                        context = context,
-                        event = popupEvent,
-                        autoDismissSeconds = settingsSnapshot.popupAutoDismiss.seconds
-                    )
-                }
-            }
-
-            // Auto-save AES-256-GCM encrypted backup (.enc) inside Documents/SoundBoxIndia/ when enabled (100% offline).
-            if (settingsSnapshot.deviceOnlyBackup) {
-                val snapshotList = (listOf(transaction) + transactions.transactions.value)
-                    .distinctBy { it.transactionId }
-                val activeShop = settingsSnapshot.shopName.ifBlank { settingsSnapshot.profileName }
-                scope.launch(Dispatchers.IO) {
-                    LocalStorageManager.saveEncryptedBackup(
-                        context = context,
-                        transactions = snapshotList,
-                        shopName = activeShop,
-                        upiId = settingsSnapshot.upiId
-                    )
-                }
             }
         }
-        added
+
+        // Auto-save AES-256-GCM encrypted backup (.enc) inside Documents/SoundBoxIndia/ when enabled (100% offline).
+        if (insertResult == TransactionInsertResult.INSERTED && settingsSnapshot.deviceOnlyBackup) {
+            val snapshotList = (listOf(transaction) + transactions.transactions.value)
+                .distinctBy { it.transactionId }
+            val activeShop = settingsSnapshot.shopName.ifBlank { settingsSnapshot.profileName }
+            scope.launch(Dispatchers.IO) {
+                LocalStorageManager.saveEncryptedBackup(
+                    context = context,
+                    transactions = snapshotList,
+                    shopName = activeShop,
+                    upiId = settingsSnapshot.upiId
+                )
+            }
+        }
+        true
     }
 }

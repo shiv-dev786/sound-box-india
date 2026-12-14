@@ -54,7 +54,6 @@
     "offer",
     "cashback",
     "discount",
-    "click",
     "http",
     "winner",
     "lottery",
@@ -68,44 +67,56 @@
     {
       "app": "PhonePe",
       "packages": [
-        "com.phonepe.app"
+        "com.phonepe.app",
+        "com.phonepe.app.business"
       ],
       "patterns": [
         {
-          "regex": "([A-Za-z][A-Za-z .'-]{1,59}?)\\s+has sent you\\s+₹\\s?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)",
+          "regex": "([\\p{L}][\\p{L}\\p{N} .&'-]{1,59}?)\\s+has sent you\\s+(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?",
           "amount": 2,
           "payer": 1
         },
         {
-          "regex": "You received\\s+₹\\s?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s+from\\s+([A-Za-z][A-Za-z .'-]{1,59})",
+          "regex": "(?:You\\s+)?received\\s+(?:a\\s+payment\\s+of\\s+|payment\\s+of\\s+)?(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?\\s+from\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,59})",
           "amount": 1,
           "payer": 2
         },
         {
-          "regex": "([A-Za-z][A-Za-z .'-]{1,59}?)\\s+sent you\\s+₹\\s?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)",
+          "regex": "([\\p{L}][\\p{L}\\p{N} .&'-]{1,59}?)\\s+(?:sent|paid)\\s+you\\s+(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?",
           "amount": 2,
           "payer": 1
+        },
+        {
+          "regex": "(?:Payment\\s+of\\s+)?(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?\\s+(?:received|credited)\\s+from\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,59})",
+          "amount": 1,
+          "payer": 2
         }
       ]
     },
     {
       "app": "Google Pay",
       "packages": [
-        "com.google.android.apps.nbu.paisa.user"
+        "com.google.android.apps.nbu.paisa.user",
+        "com.google.android.apps.nbu.paisa.merchant"
       ],
       "patterns": [
         {
-          "regex": "([A-Za-z][A-Za-z .'-]{1,59}?)\\s+paid you\\s+₹\\s?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)",
+          "regex": "([\\p{L}][\\p{L}\\p{N} .&'-]{1,59}?)\\s+paid you\\s+(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?",
           "amount": 2,
           "payer": 1
         },
         {
-          "regex": "([A-Za-z][A-Za-z .'-]{1,59}?)\\s+sent\\s+₹\\s?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s+to you",
+          "regex": "([\\p{L}][\\p{L}\\p{N} .&'-]{1,59}?)\\s+sent\\s+(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?\\s+to you",
           "amount": 2,
           "payer": 1
         },
         {
-          "regex": "You received\\s+₹\\s?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s+from\\s+([A-Za-z][A-Za-z .'-]{1,59})",
+          "regex": "(?:You\\s+)?received\\s+(?:a\\s+payment\\s+of\\s+|payment\\s+of\\s+)?(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?\\s+from\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,59})",
+          "amount": 1,
+          "payer": 2
+        },
+        {
+          "regex": "(?:Payment\\s+of\\s+)?(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?\\s+(?:received|credited)\\s+from\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,59})",
           "amount": 1,
           "payer": 2
         }
@@ -114,18 +125,24 @@
     {
       "app": "Paytm",
       "packages": [
-        "net.one97.paytm"
+        "net.one97.paytm",
+        "com.paytm.business"
       ],
       "patterns": [
         {
-          "regex": "Received\\s+₹\\s?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s+from\\s+([A-Za-z][A-Za-z .'-]{1,59})",
+          "regex": "(?:You\\s+)?received\\s+(?:a\\s+payment\\s+of\\s+|payment\\s+of\\s+)?(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?\\s+from\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,59})",
           "amount": 1,
           "payer": 2
         },
         {
-          "regex": "Payment of\\s+₹\\s?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s+credited from\\s+([A-Za-z][A-Za-z .'-]{1,59})",
+          "regex": "(?:Payment\\s+of\\s+)?(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?\\s+(?:credited|received)\\s+from\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,59})",
           "amount": 1,
           "payer": 2
+        },
+        {
+          "regex": "Received\\s+(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?",
+          "amount": 1,
+          "payer": 0
         }
       ]
     },
@@ -136,12 +153,12 @@
       ],
       "patterns": [
         {
-          "regex": "You received\\s+₹\\s?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s+from\\s+([A-Za-z][A-Za-z .'-]{1,59})\\s+via UPI",
+          "regex": "(?:You\\s+)?received\\s+(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?\\s+from\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,59})",
           "amount": 1,
           "payer": 2
         },
         {
-          "regex": "₹\\s?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s+credited from\\s+([A-Za-z][A-Za-z .'-]{1,59})",
+          "regex": "(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?\\s+(?:credited|received)\\s+from\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,59})",
           "amount": 1,
           "payer": 2
         }
@@ -155,12 +172,56 @@
       ],
       "patterns": [
         {
-          "regex": "Payment from\\s+([A-Za-z][A-Za-z .'-]{1,59}):\\s*₹\\s?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)",
+          "regex": "Payment from\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,59}):\\s*(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?",
           "amount": 2,
           "payer": 1
         },
         {
-          "regex": "You received\\s+₹\\s?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s+from\\s+([A-Za-z][A-Za-z .'-]{1,59})",
+          "regex": "(?:You\\s+)?received\\s+(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?\\s+from\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,59})",
+          "amount": 1,
+          "payer": 2
+        }
+      ]
+    },
+    {
+      "app": "BharatPe",
+      "packages": [
+        "com.bharatpe.app"
+      ],
+      "patterns": [
+        {
+          "regex": "(?:You\\s+)?received\\s+(?:a\\s+payment\\s+of\\s+|payment\\s+of\\s+)?(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?\\s+from\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,59})",
+          "amount": 1,
+          "payer": 2
+        },
+        {
+          "regex": "(?:Payment\\s+of\\s+)?(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?\\s+(?:received|credited)",
+          "amount": 1,
+          "payer": 0
+        }
+      ]
+    },
+    {
+      "app": "Amazon Pay",
+      "packages": [
+        "in.amazon.mShop.android.shopping"
+      ],
+      "patterns": [
+        {
+          "regex": "(?:You\\s+)?received\\s+(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?\\s+from\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,59})",
+          "amount": 1,
+          "payer": 2
+        }
+      ]
+    },
+    {
+      "app": "CRED",
+      "packages": [
+        "com.dreamplug.androidapp"
+      ],
+      "patterns": [
+        {
+          "regex": "(?:You\\s+)?received\\s+(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?\\s+from\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,59})",
           "amount": 1,
           "payer": 2
         }

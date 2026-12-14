@@ -17,6 +17,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 
+enum class TransactionInsertResult {
+    INSERTED,
+    DUPLICATE,
+    FAILED
+}
+
 class TransactionRepository(
     private val dao: TransactionDao,
     scope: CoroutineScope
@@ -31,16 +37,23 @@ class TransactionRepository(
         }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    suspend fun add(transaction: Transaction): Boolean = withContext(Dispatchers.IO) {
+    suspend fun insert(transaction: Transaction): TransactionInsertResult = withContext(Dispatchers.IO) {
         try {
-            dao.insert(transaction.toEntity()) != -1L
+            if (dao.insert(transaction.toEntity()) != -1L) {
+                TransactionInsertResult.INSERTED
+            } else {
+                TransactionInsertResult.DUPLICATE
+            }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
             AppLog.warn("db", "Failed inserting transaction", t)
-            false
+            TransactionInsertResult.FAILED
         }
     }
+
+    suspend fun add(transaction: Transaction): Boolean =
+        insert(transaction) == TransactionInsertResult.INSERTED
 
     suspend fun delete(id: Long) = withContext(Dispatchers.IO) {
         try {

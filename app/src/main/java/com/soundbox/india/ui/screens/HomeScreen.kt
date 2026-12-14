@@ -106,6 +106,8 @@ fun HomeScreen(
     settings: AppSettings,
     transactions: List<Transaction>,
     listenerEnabled: Boolean,
+    listenerConnected: Boolean = listenerEnabled,
+    lastEvent: String? = null,
     audioOutput: String,
     onOpenHistory: () -> Unit,
     onOpenAlerts: () -> Unit,
@@ -193,6 +195,8 @@ fun HomeScreen(
             SoundBoxStatusCard(
                 settings = settings,
                 listenerEnabled = listenerEnabled,
+                listenerConnected = listenerConnected,
+                lastEvent = lastEvent,
                 audioOutput = audioOutput,
                 onVolumeChange = onVolumeChange,
                 onLanguageSelect = onLanguageSelect,
@@ -973,6 +977,8 @@ private fun LastPaymentCard(
 private fun SoundBoxStatusCard(
     settings: AppSettings,
     listenerEnabled: Boolean,
+    listenerConnected: Boolean,
+    lastEvent: String?,
     audioOutput: String,
     onVolumeChange: (Int) -> Unit,
     onLanguageSelect: (Language) -> Unit,
@@ -982,6 +988,7 @@ private fun SoundBoxStatusCard(
     modifier: Modifier = Modifier
 ) {
     val active = listenerEnabled && settings.alertsEnabled && !settings.muted
+    val reconnecting = active && !listenerConnected
     var langMenuExpanded by remember { mutableStateOf(false) }
     var volumeDraft by remember { mutableFloatStateOf(settings.announcementVolume.toFloat()) }
     LaunchedEffect(settings.announcementVolume) {
@@ -1009,27 +1016,40 @@ private fun SoundBoxStatusCard(
             }
             Surface(
                 shape = RoundedCornerShape(50),
-                color = if (active) EmeraldSoft else SaffronSoft,
-                border = BorderStroke(1.dp, if (active) EmeraldBorder else SaffronOrange.copy(alpha = 0.35f)),
+                color = if (active && !reconnecting) EmeraldSoft else SaffronSoft,
+                border = BorderStroke(
+                    1.dp,
+                    if (active && !reconnecting) EmeraldBorder else SaffronOrange.copy(alpha = 0.35f)
+                ),
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .clickable(onClick = if (listenerEnabled) onOpenSoundSettings else onEnableMonitoring)
+                    .clickable(
+                        onClick = when {
+                            !listenerEnabled || reconnecting -> onEnableMonitoring
+                            else -> onOpenSoundSettings
+                        }
+                    )
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StatusDot(active = active, activeColor = EmeraldBright, inactiveColor = SaffronOrange)
+                    StatusDot(
+                        active = active && !reconnecting,
+                        activeColor = EmeraldBright,
+                        inactiveColor = SaffronOrange
+                    )
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = when {
+                            reconnecting -> "Reconnect"
                             active -> "Active • चालू है"
                             !listenerEnabled -> "Enable Access"
                             else -> "Muted • बंद है"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (active) EmeraldGreen else SaffronOrange
+                        color = if (active && !reconnecting) EmeraldGreen else SaffronOrange
                     )
                 }
             }
@@ -1172,6 +1192,33 @@ private fun SoundBoxStatusCard(
                         }
                     }
                 }
+            }
+        }
+
+        if (!lastEvent.isNullOrBlank()) {
+            Spacer(Modifier.height(10.dp))
+            val isFallbackNotice = lastEvent.contains("could not", ignoreCase = true) ||
+                lastEvent.contains("unsupported", ignoreCase = true)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (isFallbackNotice) SaffronSoft else SurfaceMuted,
+                border = BorderStroke(
+                    1.dp,
+                    if (isFallbackNotice) SaffronOrange.copy(alpha = 0.35f) else CardBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_last_event_status")
+            ) {
+                Text(
+                    text = lastEvent,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = if (isFallbackNotice) SaffronOrange else SlateSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
             }
         }
 

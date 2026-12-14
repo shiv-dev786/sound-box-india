@@ -4,11 +4,17 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import androidx.core.content.ContextCompat
 import com.soundbox.india.core.common.AppLog
+import java.util.concurrent.atomic.AtomicLong
 
 object MonitorController {
+
+    private const val REBIND_COOLDOWN_MS = 5_000L
+    private val lastRebindAttemptMs = AtomicLong(0L)
 
     fun canListen(context: Context): Boolean = runCatching {
         val enabled = Settings.Secure.getString(
@@ -23,6 +29,28 @@ object MonitorController {
     }.onFailure { error ->
         AppLog.warn("monitor", "Could not check notification listener access", error)
     }.getOrDefault(false)
+
+    /**
+     * Asks Android to rebind [PaymentNotificationListener] when Notification Access is already
+     * granted but the listener became unbound (e.g., after an APK update or OEM background kill).
+     * Rate-limited so repeated lifecycle resumes never spam the system service.
+     */
+    fun requestRebind(context: Context, force: Boolean = false): Boolean {
+        if (!canListen(context)) return false
+        val now = SystemClock.elapsedRealtime()
+        val previous = lastRebindAttemptMs.get()
+        if (!force && previous > 0L && now - previous < REBIND_COOLDOWN_MS) {
+            return false
+        }
+        lastRebindAttemptMs.set(now)
+        return runCatching {
+            val component = ComponentName(context.applicationContext, PaymentNotificationListener::class.java)
+            NotificationListenerService.requestRebind(component)
+            true
+        }.onFailure { error ->
+            AppLog.warn("monitor", "Could not request notification listener rebind", error)
+        }.getOrDefault(false)
+    }
 
     fun listenerSettingsIntent(context: Context): Intent =
         Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {

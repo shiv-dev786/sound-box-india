@@ -448,6 +448,8 @@ private fun MainScaffold(
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val staff by viewModel.staff.collectAsStateWithLifecycle()
     val listenerEnabled by viewModel.listenerEnabled.collectAsStateWithLifecycle()
+    val listenerConnected by viewModel.listenerConnected.collectAsStateWithLifecycle()
+    val lastEvent by viewModel.lastEvent.collectAsStateWithLifecycle()
     val customApps by viewModel.customApps.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val ttsVoices by viewModel.ttsVoices.collectAsStateWithLifecycle()
@@ -604,6 +606,8 @@ private fun MainScaffold(
                     settings = settings,
                     transactions = transactions,
                     listenerEnabled = listenerEnabled,
+                    listenerConnected = listenerConnected,
+                    lastEvent = lastEvent,
                     audioOutput = audioOutput,
                     onOpenHistory = { navController.go("history") },
                     onOpenAlerts = { navController.go("alerts") },

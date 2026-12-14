@@ -1,6 +1,7 @@
 package com.soundbox.india.detection
 
 import android.app.Notification
+import android.content.ComponentName
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.soundbox.india.SoundboxApp
@@ -27,43 +28,56 @@ class PaymentNotificationListener : NotificationListenerService() {
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         connected.value = false
+        runCatching {
+            requestRebind(ComponentName(this, PaymentNotificationListener::class.java))
+        }.onFailure { error ->
+            AppLog.warn("listener", "Could not request listener rebind after disconnect", error)
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn ?: return
         val container = containerOrNull ?: return
         runCatching {
-            if (notification.packageName == packageName) return@runCatching
+            val sourcePackage = notification.packageName?.takeIf { it.isNotBlank() } ?: return@runCatching
+            if (sourcePackage == packageName) return@runCatching
             if (notification.isOngoing) return@runCatching
-            if ((notification.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return@runCatching
+            val androidNotification = notification.notification ?: return@runCatching
+            if ((androidNotification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return@runCatching
 
             // Read notification text only for apps this soundbox actually handles. Unsupported
             // notifications never have their content extracted.
-            if (!container.detection.isSupportedPackage(notification.packageName)) return@runCatching
+            if (!container.detection.isSupportedPackage(sourcePackage)) return@runCatching
 
-            val extras = notification.notification.extras ?: return@runCatching
-            val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-            val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-            val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+            val extracted = NotificationTextExtractor.extract(androidNotification)
+            if (extracted.isEmpty()) return@runCatching
             val postedAt = notification.postTime.takeIf { it > 0 } ?: System.currentTimeMillis()
-
-            if (title.isNullOrBlank() && text.isNullOrBlank() && bigText.isNullOrBlank()) return@runCatching
 
             container.appScope.launch {
                 runCatching {
                     container.detection.handle(
-                        packageName = notification.packageName,
-                        title = title,
-                        text = text,
-                        bigText = bigText,
-                        postedAt = postedAt
+                        packageName = sourcePackage,
+                        title = extracted.title,
+                        text = extracted.text,
+                        bigText = extracted.bigText,
+                        postedAt = postedAt,
+                        titleBig = extracted.titleBig,
+                        subText = extracted.subText,
+                        textLines = extracted.textLines,
+                        tickerText = extracted.tickerText
                     )
                 }.onFailure { error ->
                     AppLog.warn("listener", "Could not process payment notification", error)
+                    container.detection.reportNonFatalNotice(
+                        "Payment notification received but could not be processed"
+                    )
                 }
             }
         }.onFailure { error ->
             AppLog.warn("listener", "Error reading incoming notification", error)
+            container.detection.reportNonFatalNotice(
+                "Could not read an incoming payment notification"
+            )
         }
     }
 
@@ -75,7 +89,7 @@ class PaymentNotificationListener : NotificationListenerService() {
         val active = runCatching { activeNotifications }.getOrNull() ?: return
         val cutoff = System.currentTimeMillis() - CATCH_UP_WINDOW_MS
         for (sbn in active) {
-            if (sbn.packageName == packageName) continue
+            if (sbn == null || sbn.packageName == packageName) continue
             if (sbn.postTime < cutoff) continue
             onNotificationPosted(sbn)
         }

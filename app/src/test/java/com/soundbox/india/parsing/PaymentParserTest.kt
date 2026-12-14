@@ -277,4 +277,88 @@ class PaymentParserTest {
         assertTrue(deduplicator.accept("com.phonepe.app|250|rahul|1", 1_000_000L))
         assertTrue(!deduplicator.accept("com.phonepe.app|250|rahul|1", 1_060_000L))
     }
+
+    @Test
+    fun allDefaultUpiAndBusinessAppsAreSupportedOutOfTheBox() {
+        val p = parser()
+        val expectedPackages = listOf(
+            "com.phonepe.app",
+            "com.phonepe.app.business",
+            "com.google.android.apps.nbu.paisa.user",
+            "com.google.android.apps.nbu.paisa.merchant",
+            "net.one97.paytm",
+            "com.paytm.business",
+            "com.bharatpe.app",
+            "in.amazon.mShop.android.shopping",
+            "com.dreamplug.androidapp",
+            "com.snapwork.hdfc",
+            "com.sbi.lotusintouch"
+        )
+        for (pkg in expectedPackages) {
+            assertTrue("Expected built-in UPI app to be supported: $pkg", p.isSupported(pkg, emptySet()))
+        }
+    }
+
+    @Test
+    fun realWorldIndianUpiFormatsWithRsInrAndClickTextParseCleanly() {
+        val p = parser()
+        val cases = listOf(
+            Triple("com.phonepe.app.business", "Received Rs. 500/- from Rahul Sharma. Click to view details", BigDecimal("500")),
+            Triple("com.google.android.apps.nbu.paisa.merchant", "Premi Traders paid you INR 1,250.50", BigDecimal("1250.50")),
+            Triple("com.paytm.business", "Payment of Rs 750 received from Amit Verma", BigDecimal("750")),
+            Triple("com.bharatpe.app", "₹ 320 credited to your BharatPe account", BigDecimal("320"))
+        )
+        for ((pkg, text, expected) in cases) {
+            val parsed = p.parse(pkg, text, emptyMap())
+            assertNotNull("Expected to parse: $text", parsed)
+            assertEquals(expected, parsed!!.amount)
+        }
+    }
+
+    @Test
+    fun truncatedPreviewWithFullBigTextDoesNotCauseAmbiguousAmount() {
+        val combined = com.soundbox.india.detection.NotificationTextExtractor.combine(
+            title = "Payment Received",
+            text = "You received ₹50...",
+            bigText = "You received ₹500.00 from Priya Singh via UPI",
+            subText = "PhonePe Business"
+        )
+        val parsed = parser().parse("com.phonepe.app.business", combined, emptyMap())
+        assertNotNull("Combined text should parse cleanly: $combined", parsed)
+        assertEquals(BigDecimal("500.00"), parsed!!.amount)
+        assertEquals("Priya Singh", parsed.payerName)
+    }
+
+    @Test
+    fun subTextAndTextLinesAndTickerFallbackCombineSafely() {
+        val fromLines = com.soundbox.india.detection.NotificationTextExtractor.combine(
+            title = "Paytm for Business",
+            text = null,
+            bigText = null,
+            textLines = listOf("Received ₹150 from Kiran")
+        )
+        val parsedLines = parser().parse("com.paytm.business", fromLines, emptyMap())
+        assertNotNull(parsedLines)
+        assertEquals(BigDecimal("150"), parsedLines!!.amount)
+
+        val fromTicker = com.soundbox.india.detection.NotificationTextExtractor.combine(
+            title = null,
+            text = null,
+            bigText = null,
+            tickerText = "You received Rs. 99 from Neha"
+        )
+        val parsedTicker = parser().parse("com.bharatpe.app", fromTicker, emptyMap())
+        assertNotNull(parsedTicker)
+        assertEquals(BigDecimal("99"), parsedTicker!!.amount)
+    }
+
+    @Test
+    fun looksLikePaymentAttemptFlagsMissingAmountWithoutFlaggingNoise() {
+        val p = parser()
+        assertTrue(p.looksLikePaymentAttempt("You received a payment from Rahul"))
+        assertTrue(!p.looksLikePaymentAttempt("Good morning! Check out new features"))
+        assertTrue(!p.looksLikePaymentAttempt("Rs 500 debited from your account"))
+        assertTrue(!p.looksLikePaymentAttempt("OTP 123456 for payment received"))
+        assertTrue(!p.looksLikePaymentAttempt("Payment failed, ₹500 not received"))
+    }
 }

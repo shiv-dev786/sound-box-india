@@ -145,7 +145,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshPermissions() {
         val context = getApplication<Application>()
-        _listenerEnabled.value = runCatching { MonitorController.canListen(context) }.getOrDefault(false)
+        val canListen = runCatching { MonitorController.canListen(context) }.getOrDefault(false)
+        _listenerEnabled.value = canListen
+        if (canListen && !PaymentNotificationListener.isConnected.value) {
+            MonitorController.requestRebind(context)
+        }
         _batteryExempt.value = runCatching { MonitorController.isIgnoringBatteryOptimizations(context) }.getOrDefault(true)
         _audioOutput.value = runCatching { container.audioOutputLabel() }.getOrDefault("Phone Speaker")
         refreshStorageSize()
@@ -211,6 +215,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun startMonitoring() {
         val context = getApplication<Application>()
         if (!MonitorController.canListen(context)) return
+        if (!PaymentNotificationListener.isConnected.value) {
+            MonitorController.requestRebind(context, force = true)
+        }
         MonitorController.start(context)
     }
 

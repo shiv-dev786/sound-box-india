@@ -1,5 +1,7 @@
 package com.soundbox.india.parsing
 
+import com.soundbox.india.core.common.AppLog
+import com.soundbox.india.core.model.DefaultUpiApps
 import java.math.BigDecimal
 import java.util.Locale
 
@@ -18,19 +20,33 @@ class PaymentParser(private val config: ParsingConfig) {
     private val templatePackages: Set<String> =
         config.templates.flatMap { it.packages }.toSet()
 
+    private val builtInPackages: Set<String> =
+        DefaultUpiApps.apps.flatMap { it.packages }.toSet() + templatePackages
+
+    private val spamMatchers: List<Regex> = config.spamKeywords
+        .map { it.trim().lowercase(Locale.ROOT) }
+        .filter { it.isNotEmpty() }
+        .map { keyword -> buildKeywordRegex(keyword) }
+
+    private val hardSecuritySpamMatchers: List<Regex> = HARD_SECURITY_SPAM
+        .map { keyword -> buildKeywordRegex(keyword) }
+
     private val currencyAmount = Regex(
-        "(?:₹|rs\\.?|inr)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)",
+        "(?:₹|rs\\.?|inr)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?",
         RegexOption.IGNORE_CASE
     )
 
     private val receivedAmount = Regex(
-        "(?:received|credited|deposited|added)(?:\\s+with)?\\s+(?:rs\\.?|inr|₹)?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)",
+        "(?:received|credited|deposited|added|paid\\s+you|sent\\s+you|you\\s+got)" +
+            "(?:\\s+(?:with|by|of|payment\\s+of|a\\s+payment\\s+of|money\\s+of))?" +
+            "\\s+(?:rs\\.?|inr|₹)?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?",
         RegexOption.IGNORE_CASE
     )
 
-    /** Amount followed shortly by a credit word, e.g. "₹500 credited to your account". */
+    /** Amount followed shortly by a credit word, e.g. "₹500 credited to your account" or "₹500 प्राप्त हुए". */
     private val amountBeforeCredit = Regex(
-        "(?:₹|rs\\.?|inr)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)[^.;]{0,40}?(?:credited|received|deposited)",
+        "(?:₹|rs\\.?|inr)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?[^.;]{0,48}?" +
+            "(?:credited|received|deposited|प्राप्त|जमा|பெற்ற|లభించ|ಪಡೆದ|পেয়েছেন)",
         RegexOption.IGNORE_CASE
     )
 
@@ -41,29 +57,55 @@ class PaymentParser(private val config: ParsingConfig) {
     )
 
     private val payerPatterns = listOf(
-        Regex("(?:from|by)\\s+([A-Za-z][A-Za-z .'-]{1,40})", RegexOption.IGNORE_CASE),
-        Regex("([A-Za-z][A-Za-z .'-]{1,40})\\s+(?:has sent|sent you|paid you)", RegexOption.IGNORE_CASE)
+        Regex("(?:from|by)\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,45})", RegexOption.IGNORE_CASE),
+        Regex("([\\p{L}][\\p{L}\\p{N} .&'-]{1,45})\\s+(?:has sent|sent you|paid you|sent\\s+(?:₹|rs\\.?|inr))", RegexOption.IGNORE_CASE)
     )
 
     fun isSupported(packageName: String, customPackages: Set<String>): Boolean =
-        packageName in templatePackages || packageName in customPackages
+        packageName in builtInPackages || packageName in customPackages
+
+    fun appDisplayName(packageName: String, customApps: Map<String, String>): String =
+        customApps[packageName]
+            ?: config.templates.firstOrNull { packageName in it.packages }?.appName
+            ?: DefaultUpiApps.nameFor(packageName)
+            ?: "UPI"
+
+    /**
+     * Returns true when a notification from a supported app clearly looks like an incoming payment
+     * alert (contains a credit phrase and is not spam/debit/failed) so the pipeline can show a
+     * non-crashing status note if the amount could not be parsed.
+     */
+    fun looksLikePaymentAttempt(rawText: String): Boolean = runCatching {
+        val text = TextNormalizer.normalize(rawText)
+        if (text.length < 4) return@runCatching false
+        val lower = text.lowercase(Locale.ROOT)
+        if (matchesAny(hardSecuritySpamMatchers, lower)) return@runCatching false
+        if (matchesAny(spamMatchers, lower)) return@runCatching false
+        if (GROUP_SUMMARY.containsMatchIn(text)) return@runCatching false
+        if (REJECTED_STATUS.containsMatchIn(text) || NEGATED_CREDIT.any { lower.contains(it) }) {
+            return@runCatching false
+        }
+        if (config.debitKeywords.any { lower.contains(it) }) return@runCatching false
+        config.creditKeywords.any { lower.contains(it) }
+    }.getOrDefault(false)
 
     fun parse(
         packageName: String,
         rawText: String,
         customApps: Map<String, String>
-    ): ParsedPayment? {
+    ): ParsedPayment? = runCatching {
         val text = TextNormalizer.normalize(rawText)
-        if (text.length < 4) return null
+        if (text.length < 4) return@runCatching null
         val lower = text.lowercase(Locale.ROOT)
 
-        if (config.spamKeywords.any { lower.contains(it) }) return null
-        if (GROUP_SUMMARY.containsMatchIn(text)) return null
+        // Security-sensitive spam (OTP / verification codes) is always rejected first.
+        if (matchesAny(hardSecuritySpamMatchers, lower)) return@runCatching null
+        if (GROUP_SUMMARY.containsMatchIn(text)) return@runCatching null
         // Failed/pending/declined/reversed wording rejects everything, including template
         // matches: a template amount inside a failed-payment message must never be announced
         // as money received.
         if (REJECTED_STATUS.containsMatchIn(text) || NEGATED_CREDIT.any { lower.contains(it) }) {
-            return null
+            return@runCatching null
         }
 
         val referenceId = extractReferenceId(text)
@@ -76,41 +118,49 @@ class PaymentParser(private val config: ParsingConfig) {
                     ?.let { match.groupValues.getOrNull(it) }
                     ?.let { cleanPayer(it) }
                     ?: "Customer"
-                return ParsedPayment(amount, payer, template.appName, Confidence.HIGH, referenceId)
+                return@runCatching ParsedPayment(amount, payer, template.appName, Confidence.HIGH, referenceId)
             }
         }
 
+        // Promotional/bill spam blocks generic fallback matches so marketing notifications
+        // never announce as payments.
+        if (matchesAny(spamMatchers, lower)) return@runCatching null
+
         val hasCredit = config.creditKeywords.any { lower.contains(it) }
-        if (!hasCredit) return null
+        if (!hasCredit) return@runCatching null
 
         // Reject any outgoing/failed transaction; never let the word "credited" (often the
         // credited payee) override a debit keyword.
         val hasDebit = config.debitKeywords.any { lower.contains(it) }
-        if (hasDebit) return null
-        if (NEGATED_CREDIT.any { lower.contains(it) }) return null
+        if (hasDebit) return@runCatching null
+        if (NEGATED_CREDIT.any { lower.contains(it) }) return@runCatching null
 
-        val amount = extractGenericAmount(text) ?: return null
+        val amount = extractGenericAmount(text) ?: return@runCatching null
         val payer = extractGenericPayer(text)
-        val appName = customApps[packageName]
-            ?: com.soundbox.india.core.model.DefaultUpiApps.nameFor(packageName)
-            ?: "UPI"
-        return ParsedPayment(amount, payer, appName, Confidence.MEDIUM, referenceId)
-    }
+        val appName = appDisplayName(packageName, customApps)
+        ParsedPayment(amount, payer, appName, Confidence.MEDIUM, referenceId)
+    }.onFailure { error ->
+        AppLog.warn("parser", "Safe parse failure for $packageName", error)
+    }.getOrNull()
 
-    fun parseSms(rawText: String): ParsedPayment? {
+    fun parseSms(rawText: String): ParsedPayment? = runCatching {
         val text = TextNormalizer.normalize(rawText)
+        if (text.length < 4) return@runCatching null
         val lower = text.lowercase(Locale.ROOT)
-        if (config.spamKeywords.any { lower.contains(it) }) return null
-        if (GROUP_SUMMARY.containsMatchIn(text)) return null
-        if (REJECTED_STATUS.containsMatchIn(text)) return null
-        if (config.creditKeywords.none { lower.contains(it) }) return null
+        if (matchesAny(hardSecuritySpamMatchers, lower)) return@runCatching null
+        if (matchesAny(spamMatchers, lower)) return@runCatching null
+        if (GROUP_SUMMARY.containsMatchIn(text)) return@runCatching null
+        if (REJECTED_STATUS.containsMatchIn(text)) return@runCatching null
+        if (config.creditKeywords.none { lower.contains(it) }) return@runCatching null
         // Reject any outgoing/failed transaction; never let the word "credited" (often the
         // credited payee) override a debit keyword.
-        if (config.debitKeywords.any { lower.contains(it) }) return null
-        if (NEGATED_CREDIT.any { lower.contains(it) }) return null
-        val amount = extractGenericAmount(text) ?: return null
-        return ParsedPayment(amount, extractGenericPayer(text), "Bank SMS", Confidence.MEDIUM, extractReferenceId(text))
-    }
+        if (config.debitKeywords.any { lower.contains(it) }) return@runCatching null
+        if (NEGATED_CREDIT.any { lower.contains(it) }) return@runCatching null
+        val amount = extractGenericAmount(text) ?: return@runCatching null
+        ParsedPayment(amount, extractGenericPayer(text), "Bank SMS", Confidence.MEDIUM, extractReferenceId(text))
+    }.onFailure { error ->
+        AppLog.warn("parser", "Safe SMS parse failure", error)
+    }.getOrNull()
 
     fun isKnownBankSender(sender: String): Boolean {
         val normalized = sender.uppercase(Locale.ROOT).replace("*", "")
@@ -118,7 +168,7 @@ class PaymentParser(private val config: ParsingConfig) {
     }
 
     private fun extractGenericAmount(text: String): BigDecimal? {
-        // 1) Amount tied directly to a credit word ("received ₹500", "₹500 credited").
+        // 1) Amount tied directly to a credit word ("received ₹500", "paid you ₹500", "₹500 credited").
         //    This wins over stray amounts elsewhere in the message (e.g. the balance).
         receivedAmount.find(text)?.let { match ->
             parseAmount(match.groupValues.getOrNull(1))?.let { return it }
@@ -133,7 +183,7 @@ class PaymentParser(private val config: ParsingConfig) {
         val distinctUnit = unitAmounts.distinctBy { it.stripTrailingZeros().toPlainString() }
         if (distinctUnit.size == 1) return distinctUnit.single()
         if (distinctUnit.size > 1) return null // ambiguous: never guess which amount was paid
-        // 3) Any remaining ₹/Rs amount: only trust it when every amount mentioned agrees.
+        // 3) Any remaining ₹/Rs/INR amount: only trust it when every amount mentioned agrees.
         val allAmounts = currencyAmount.findAll(text)
             .mapNotNull { parseAmount(it.groupValues.getOrNull(1)) }
             .toList()
@@ -164,11 +214,11 @@ class PaymentParser(private val config: ParsingConfig) {
     private fun cleanPayer(raw: String): String {
         var value = raw.trim()
             .replace(Regex("\\s+"), " ")
-            .replace(Regex("[.,:;]+$"), "")
+            .replace(Regex("[.,:;!]+$"), "")
             .trim()
         value = value
-            .replace(Regex("\\s+via\\s+.*$", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\s+using\\s+.*$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s+(?:via|using|on|in\\s+your|to\\s+your|at|for|click\\s+to|tap\\s+to|upi\\s+ref|utr|ref\\s+no)\\b.*$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("[.,:;!]+$"), "")
             .trim()
         if (value.length > 60) value = value.take(60).trim()
         return value.ifBlank { "Customer" }
@@ -184,7 +234,24 @@ class PaymentParser(private val config: ParsingConfig) {
         return null
     }
 
+    private fun matchesAny(matchers: List<Regex>, lowerText: String): Boolean =
+        matchers.any { it.containsMatchIn(lowerText) }
+
+    private fun buildKeywordRegex(keyword: String): Regex {
+        val escaped = Regex.escape(keyword)
+        val asciiWord = keyword.all { it in 'a'..'z' || it in '0'..'9' || it == ' ' }
+        val pattern = if (asciiWord) "\\b$escaped\\b" else escaped
+        return Regex(pattern, RegexOption.IGNORE_CASE)
+    }
+
     companion object {
+        private val HARD_SECURITY_SPAM = listOf(
+            "otp",
+            "one time password",
+            "verification code",
+            "do not share"
+        )
+
         private val REFERENCE_PATTERNS = listOf(
             Regex("(?:upi\\s*ref(?:erence)?(?:\\s*(?:no\\.?|id|#))?|utr(?:\\s*(?:no\\.?|id|#))?)\\s*[:#-]?\\s*([A-Za-z0-9]{8,28})", RegexOption.IGNORE_CASE),
             Regex("(?:txn(?:\\s*id)?|transaction\\s*id|ref(?:erence)?\\s*(?:no\\.?|id))\\s*[:#-]?\\s*([A-Za-z0-9]{8,28})", RegexOption.IGNORE_CASE)
