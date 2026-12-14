@@ -81,7 +81,11 @@ jobs:
             exit 1
           fi
 
-          echo "Verified release signing keystore from GitHub Secrets (type: ${STORE_TYPE}, cert SHA-256: ${EXPECTED_SHA256:0:12}...)"
+          echo "[Signing] Decoded release keystore successfully"
+          echo "[Signing] Keystore path        : ${KEYSTORE_PATH}"
+          echo "[Signing] Keystore type        : ${STORE_TYPE}"
+          echo "[Signing] Key alias            : ${SOUNDBOX_KEY_ALIAS}"
+          echo "[Signing] Cert SHA-256         : ${EXPECTED_SHA256}"
           echo "store_file=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
           echo "store_type=${STORE_TYPE}" >> "$GITHUB_OUTPUT"
           echo "expected_cert_sha256=${EXPECTED_SHA256}" >> "$GITHUB_OUTPUT"
@@ -114,12 +118,14 @@ jobs:
       - name: Clean caches and build signed Release APK
         env:
           SOUNDBOX_REQUIRE_RELEASE_SIGNING: "true"
+          SOUNDBOX_KEYSTORE_PATH: ${{ steps.signing.outputs.store_file }}
           SOUNDBOX_STORE_FILE: ${{ steps.signing.outputs.store_file }}
           SOUNDBOX_STORE_TYPE: ${{ steps.signing.outputs.store_type }}
           SOUNDBOX_STORE_PASSWORD: ${{ secrets.SOUNDBOX_STORE_PASSWORD }}
           SOUNDBOX_KEY_ALIAS: ${{ secrets.SOUNDBOX_KEY_ALIAS }}
           SOUNDBOX_KEY_PASSWORD: ${{ secrets.SOUNDBOX_KEY_PASSWORD }}
         run: |
+          echo "[Signing] Building release APK with SOUNDBOX_KEYSTORE_PATH=${SOUNDBOX_KEYSTORE_PATH} (type=${SOUNDBOX_STORE_TYPE}, alias=${SOUNDBOX_KEY_ALIAS})"
           chmod +x gradlew
           ./gradlew clean assembleRelease --no-daemon --no-configuration-cache
 
@@ -160,7 +166,9 @@ jobs:
             echo "::error::APK signing certificate SHA-256 mismatch! Expected=${EXPECTED_SHA256}, Actual=${ACTUAL_SHA256}"
             exit 1
           fi
-          echo "Confirmed APK signing certificate matches configured release keystore."
+          echo "[Signing] Verified APK signature : ${APK_TARGET}"
+          echo "[Signing] Verified cert SHA-256  : ${ACTUAL_SHA256}"
+          echo "[Signing] Certificate match      : OK (matches configured release keystore)"
 
           AAPT2=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$AAPT2" ]; then

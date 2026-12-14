@@ -17,9 +17,24 @@ val keystoreProperties = Properties().apply {
     if (!keystorePropertiesText.isNullOrBlank()) {
         keystorePropertiesText.reader().use { load(it) }
     }
+    listOf(
+        "storeFile" to listOf("SOUNDBOX_KEYSTORE_PATH", "SOUNDBOX_STORE_FILE"),
+        "storePassword" to listOf("SOUNDBOX_STORE_PASSWORD"),
+        "keyAlias" to listOf("SOUNDBOX_KEY_ALIAS"),
+        "keyPassword" to listOf("SOUNDBOX_KEY_PASSWORD"),
+        "storeType" to listOf("SOUNDBOX_STORE_TYPE")
+    ).forEach { (propKey, gradlePropNames) ->
+        if (getProperty(propKey).isNullOrBlank()) {
+            gradlePropNames.firstNotNullOfOrNull { name ->
+                providers.gradleProperty(name).orNull?.trim()?.takeIf { it.isNotBlank() }
+            }?.let { setProperty(propKey, it) }
+        }
+    }
 }
-val configuredReleaseStorePath = providers.environmentVariable("SOUNDBOX_STORE_FILE").orNull
-    ?.takeIf { it.isNotBlank() }
+val configuredReleaseStorePath = providers.environmentVariable("SOUNDBOX_KEYSTORE_PATH").orNull
+    ?.trim()?.takeIf { it.isNotBlank() }
+    ?: providers.environmentVariable("SOUNDBOX_STORE_FILE").orNull
+        ?.trim()?.takeIf { it.isNotBlank() }
     ?: keystoreProperties.getProperty("storeFile")?.trim()?.takeIf { it.isNotBlank() }
 val configuredReleaseStoreFile = configuredReleaseStorePath?.let { rootProject.file(it) }
 val hasReleaseKeystore = configuredReleaseStoreFile != null && configuredReleaseStoreFile.isFile
@@ -148,7 +163,8 @@ gradle.taskGraph.whenReady {
     if (buildingRelease && requireReleaseSigning) {
         if (!hasReleaseKeystore) {
             throw GradleException(
-                "Release signing is required (SOUNDBOX_REQUIRE_RELEASE_SIGNING=true), but no valid keystore was found at SOUNDBOX_STORE_FILE. " +
+                "Release signing is required (SOUNDBOX_REQUIRE_RELEASE_SIGNING=true), but no valid keystore was found at SOUNDBOX_KEYSTORE_PATH / SOUNDBOX_STORE_FILE. " +
+                    "Configure SOUNDBOX_KEYSTORE_BASE64, SOUNDBOX_KEY_ALIAS, SOUNDBOX_STORE_PASSWORD, and SOUNDBOX_KEY_PASSWORD in GitHub Settings > Secrets and variables > Actions. " +
                     "Refusing to fall back to a debug or mismatched keystore."
             )
         }
@@ -162,7 +178,27 @@ gradle.taskGraph.whenReady {
         }.map { it.first }
         if (missing.isNotEmpty()) {
             throw GradleException(
-                "Release signing is required, but missing signing credential(s): ${missing.joinToString(", ")}"
+                "Release signing is required, but missing signing credential(s): ${missing.joinToString(", ")}. " +
+                    "Configure them in GitHub Settings > Secrets and variables > Actions."
+            )
+        }
+    }
+    if (buildingRelease) {
+        if (hasReleaseKeystore) {
+            val activeAlias = System.getenv("SOUNDBOX_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+                ?: keystoreProperties.getProperty("keyAlias").orEmpty()
+            val activeType = System.getenv("SOUNDBOX_STORE_TYPE")?.takeIf { it.isNotBlank() }
+                ?: keystoreProperties.getProperty("storeType")?.takeIf { it.isNotBlank() }
+                ?: "PKCS12"
+            logger.lifecycle("[SoundBox Signing] Applying RELEASE signing config")
+            logger.lifecycle("[SoundBox Signing]   Keystore path : ${configuredReleaseStoreFile?.path}")
+            logger.lifecycle("[SoundBox Signing]   Keystore type : $activeType")
+            logger.lifecycle("[SoundBox Signing]   Key alias     : $activeAlias")
+            logger.lifecycle("[SoundBox Signing]   Strict guard  : requireReleaseSigning=$requireReleaseSigning")
+        } else {
+            logger.lifecycle(
+                "[SoundBox Signing] Local verification build without release keystore " +
+                    "(set SOUNDBOX_KEYSTORE_PATH and SOUNDBOX_REQUIRE_RELEASE_SIGNING=true for signed CI releases)."
             )
         }
     }
