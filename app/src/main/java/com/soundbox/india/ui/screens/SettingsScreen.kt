@@ -68,7 +68,6 @@ import com.soundbox.india.core.model.AppSettings
 import com.soundbox.india.core.model.Language
 import com.soundbox.india.core.model.PopupAutoDismiss
 import com.soundbox.india.core.model.VoiceGender
-import com.soundbox.india.core.security.SecurityAuditReport
 import com.soundbox.india.data.SavedLocalFile
 import com.soundbox.india.ui.components.ConfirmDialog
 import com.soundbox.india.ui.components.GlassCard
@@ -121,7 +120,6 @@ fun SettingsScreen(
     storageSizeLabel: String,
     savedFiles: List<SavedLocalFile>,
     updateState: UpdateState,
-    securityAudit: SecurityAuditReport,
     onBack: () -> Unit,
     onEnableMonitoring: () -> Unit,
     onTestSound: () -> Unit,
@@ -365,7 +363,6 @@ fun SettingsScreen(
                 )
                 SettingsSecuritySection(
                     settings = settings,
-                    securityAudit = securityAudit,
                     onToggleAppLock = onToggleAppLock,
                     onShareAnonymousUsage = onShareAnonymousUsage,
                     onPersonalisedExperience = onPersonalisedExperience,

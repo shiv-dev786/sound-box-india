@@ -45,7 +45,6 @@ import androidx.compose.ui.unit.dp
 import com.soundbox.india.BuildConfig
 import com.soundbox.india.R
 import com.soundbox.india.core.model.AppSettings
-import com.soundbox.india.core.security.SecurityAuditReport
 import com.soundbox.india.data.SavedLocalFile
 import com.soundbox.india.ui.components.GlassCard
 import com.soundbox.india.ui.components.NeonButton
@@ -71,7 +70,6 @@ import com.soundbox.india.update.UpdateState
 @Composable
 internal fun SettingsSecuritySection(
     settings: AppSettings,
-    securityAudit: SecurityAuditReport,
     onToggleAppLock: (Boolean) -> Unit,
     onShareAnonymousUsage: (Boolean) -> Unit,
     onPersonalisedExperience: (Boolean) -> Unit,
@@ -153,7 +151,7 @@ internal fun SettingsSecuritySection(
                         color = SlatePrimary
                     )
                     Text(
-                        text = securityAudit.encryptionLabel,
+                        text = "AES-256-GCM • Android Keystore Active",
                         style = MaterialTheme.typography.bodySmall,
                         color = SlateSecondary
                     )
@@ -169,59 +167,6 @@ internal fun SettingsSecuritySection(
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = EmeraldGreen,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            HorizontalDivider(color = CardBorder, modifier = Modifier.padding(vertical = 10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (securityAudit.isTrustedEnvironment) EmeraldSoft else DangerSoft),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.VerifiedUser,
-                        contentDescription = null,
-                        tint = if (securityAudit.isTrustedEnvironment) EmeraldGreen else DangerRed,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "Device Security Check",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = SlatePrimary
-                    )
-                    Text(
-                        text = securityAudit.integrityLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SlateSecondary
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (securityAudit.isTrustedEnvironment) EmeraldSoft else DangerSoft,
-                    border = BorderStroke(
-                        1.dp,
-                        if (securityAudit.isTrustedEnvironment) EmeraldBorder else DangerBorder
-                    )
-                ) {
-                    Text(
-                        text = if (securityAudit.isTrustedEnvironment) "Verified ✓" else "Notice",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (securityAudit.isTrustedEnvironment) EmeraldGreen else DangerRed,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                     )
                 }

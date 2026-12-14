@@ -18,8 +18,6 @@ import com.soundbox.india.core.model.PopupAutoDismiss
 import com.soundbox.india.core.model.StaffMember
 import com.soundbox.india.core.model.Transaction
 import com.soundbox.india.core.model.VoiceGender
-import com.soundbox.india.core.security.DeviceSecurityAuditor
-import com.soundbox.india.core.security.SecurityAuditReport
 import com.soundbox.india.data.LocalStorageManager
 import com.soundbox.india.data.SavedLocalFile
 import com.soundbox.india.data.db.SoundboxDatabase
@@ -87,17 +85,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _savedFiles = MutableStateFlow<List<SavedLocalFile>>(emptyList())
     val savedFiles: StateFlow<List<SavedLocalFile>> = _savedFiles.asStateFlow()
 
-    private val _securityAudit = MutableStateFlow(
-        SecurityAuditReport(
-            keystoreReady = true,
-            hardwareBacked = false,
-            signatureVerified = true,
-            rootIndicatorsFound = false,
-            debuggerActive = false
-        )
-    )
-    val securityAudit: StateFlow<SecurityAuditReport> = _securityAudit.asStateFlow()
-
     init {
         viewModelScope.launch {
             runCatching { container.settings.current() }
@@ -108,29 +95,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         refreshTtsVoices()
         refreshStorageSize()
         refreshSavedFiles()
-        refreshSecurityAudit()
     }
 
     fun dismissStartupWarning(message: String) {
         container.dismissStartupWarning(message)
-    }
-
-    fun refreshSecurityAudit() {
-        viewModelScope.launch {
-            val report = withContext(Dispatchers.IO) {
-                runCatching { DeviceSecurityAuditor.audit(getApplication()) }.getOrElse { error ->
-                    AppLog.warn("security", "Security audit failed safely", error)
-                    SecurityAuditReport(
-                        keystoreReady = false,
-                        hardwareBacked = false,
-                        signatureVerified = false,
-                        rootIndicatorsFound = false,
-                        debuggerActive = false
-                    )
-                }
-            }
-            _securityAudit.value = report
-        }
     }
 
     fun refreshTtsVoices() {

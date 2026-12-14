@@ -8,7 +8,6 @@ import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -144,16 +143,6 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingRoute = intent?.getStringExtra(EXTRA_INITIAL_ROUTE)
-        if (!BuildConfig.DEBUG) {
-            runCatching {
-                window.setFlags(
-                    WindowManager.LayoutParams.FLAG_SECURE,
-                    WindowManager.LayoutParams.FLAG_SECURE
-                )
-            }.onFailure { error ->
-                AppLog.warn("ui", "Could not apply FLAG_SECURE", error)
-            }
-        }
         runCatching {
             enableEdgeToEdge(
                 statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -328,7 +317,6 @@ private fun SoundboxRoot(
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.refreshPermissions()
-                    viewModel.refreshSecurityAudit()
                     fullScreenIntentAllowed = PaymentPopupNotifier.canUseFullScreenIntent(context)
                 }
                 Lifecycle.Event.ON_STOP -> {
@@ -486,7 +474,6 @@ private fun MainScaffold(
     val audioOutput by viewModel.audioOutput.collectAsStateWithLifecycle()
     val storageSizeLabel by viewModel.storageSizeLabel.collectAsStateWithLifecycle()
     val savedFiles by viewModel.savedFiles.collectAsStateWithLifecycle()
-    val securityAudit by viewModel.securityAudit.collectAsStateWithLifecycle()
     val startupWarnings by viewModel.startupWarnings.collectAsStateWithLifecycle()
     val activePopup by viewModel.activePopup.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -805,7 +792,6 @@ private fun MainScaffold(
                     storageSizeLabel = storageSizeLabel,
                     savedFiles = savedFiles,
                     updateState = updateState,
-                    securityAudit = securityAudit,
                     onBack = { navController.go("home") },
                     onEnableMonitoring = {
                         if (viewModel.listenerEnabled.value) {
