@@ -1,5 +1,5 @@
-# Standard, clean R8 rules for Sound Box India (com.soundbox.india).
-# Keeps readable package names and stack trace metadata without aggressive scrambling.
+# Standard ProGuard/R8 rules for Sound Box India (com.soundbox.india).
+# Preserves readable stack traces and Android/Room/Compose runtime entry points.
 -keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod,Exceptions
 -keepparameternames
 -keepnames class com.soundbox.india.** { *; }

@@ -6,9 +6,9 @@ import com.soundbox.india.BuildConfig
 /**
  * Debug-only diagnostic logging.
  *
- * Completely disabled in release builds (and stripped by R8 `-assumenosideeffects`). Even in debug
- * builds, only fixed non-personal messages and exception types are logged — notification text,
- * payment amounts, payer names, UPI IDs, phone numbers, API keys, and passwords are never logged.
+ * Disabled in release builds. Even in debug builds, only fixed non-personal messages and
+ * exception types are logged — notification text, payment amounts, payer names, UPI IDs,
+ * phone numbers, API keys, and passwords are never logged.
  */
 object AppLog {
 
