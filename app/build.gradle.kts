@@ -152,14 +152,17 @@ gradle.taskGraph.whenReady {
                     "Refusing to fall back to a debug or mismatched keystore."
             )
         }
-        val missingEnv = listOf(
-            "SOUNDBOX_STORE_PASSWORD",
-            "SOUNDBOX_KEY_ALIAS",
-            "SOUNDBOX_KEY_PASSWORD"
-        ).filter { System.getenv(it).isNullOrBlank() }
-        if (missingEnv.isNotEmpty()) {
+        val requiredSecrets = listOf(
+            "SOUNDBOX_STORE_PASSWORD" to "storePassword",
+            "SOUNDBOX_KEY_ALIAS" to "keyAlias",
+            "SOUNDBOX_KEY_PASSWORD" to "keyPassword"
+        )
+        val missing = requiredSecrets.filter { (envName, propName) ->
+            System.getenv(envName).isNullOrBlank() && keystoreProperties.getProperty(propName).isNullOrBlank()
+        }.map { it.first }
+        if (missing.isNotEmpty()) {
             throw GradleException(
-                "Release signing is required, but missing environment variable(s): ${missingEnv.joinToString(", ")}"
+                "Release signing is required, but missing signing credential(s): ${missing.joinToString(", ")}"
             )
         }
     }
