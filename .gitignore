@@ -1,22 +1,46 @@
-# Secrets / signing material - never commit
+# Secrets, environment files & credentials - never commit
+.env
+.env.*
+*.env
 keystore.properties
-*.p12
+secrets.properties
+local.properties
+google-services.json
+service-account*.json
+*credentials*.json
+KEYSTORE-CREDENTIALS.txt
+
+# Keystores, certificates & private keys - never commit
 *.jks
 *.keystore
-KEYSTORE-CREDENTIALS.txt
-local.properties
+*.p12
+*.pfx
+*.pem
+*.key
+*.crt
+*.cer
 
-# Build outputs
+# Build outputs & caches
 build/
-.gradle/
 app/build/
+.gradle/
+.kotlin/
+.build-outputs/
 dist/
 *.apk
 *.aab
+*.ap_
 
-# Editor
+# IDE, OS & temporary/analysis artifacts
 .idea/
 *.iml
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+icon_preview/
+public/
+.aistudio/
 
 # Always track README icon & screenshot assets
 !assets/
