@@ -63,16 +63,21 @@ android {
                 storeFile = configuredReleaseStoreFile
                 // Prefer secrets from the environment; fall back to keystore.properties only as a
                 // convenience. Keep keystore.properties out of source control / archives.
-                storePassword = providers.environmentVariable("SOUNDBOX_STORE_PASSWORD").orNull
+                val resolvedStorePassword = providers.environmentVariable("SOUNDBOX_STORE_PASSWORD").orNull
                     ?.takeIf { it.isNotBlank() }
                     ?: keystoreProperties.getProperty("storePassword")
+                storePassword = resolvedStorePassword
                 keyAlias = providers.environmentVariable("SOUNDBOX_KEY_ALIAS").orNull
                     ?.takeIf { it.isNotBlank() }
                     ?: keystoreProperties.getProperty("keyAlias")
                 keyPassword = providers.environmentVariable("SOUNDBOX_KEY_PASSWORD").orNull
                     ?.takeIf { it.isNotBlank() }
-                    ?: keystoreProperties.getProperty("keyPassword")
-                storeType = keystoreProperties.getProperty("storeType")?.takeIf { it.isNotBlank() } ?: "PKCS12"
+                    ?: keystoreProperties.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
+                    ?: resolvedStorePassword
+                storeType = providers.environmentVariable("SOUNDBOX_STORE_TYPE").orNull
+                    ?.takeIf { it.isNotBlank() }
+                    ?: keystoreProperties.getProperty("storeType")?.takeIf { it.isNotBlank() }
+                    ?: "PKCS12"
                 enableV1Signing = true
                 enableV2Signing = true
             }
