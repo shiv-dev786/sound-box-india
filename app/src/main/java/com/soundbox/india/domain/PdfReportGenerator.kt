@@ -156,15 +156,12 @@ object PdfReportGenerator {
             document.close()
         }
 
-        val fileName = "daily_report_${Formatters.dayKey(System.currentTimeMillis())}.pdf"
-        val savedUri = LocalStorageManager.savePdfBytes(context, pdfBytes, fileName).getOrNull()
-        if (savedUri != null) {
-            savedUri
-        } else {
-            val reportsDir = File(context.cacheDir, "reports").apply { mkdirs() }
-            val outFile = File(reportsDir, fileName)
-            FileOutputStream(outFile).use { stream -> stream.write(pdfBytes) }
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
-        }
+        val baseName = "daily_report_${Formatters.dayKey(System.currentTimeMillis())}.pdf"
+        // Persist AES-256-GCM encrypted archive in Documents/SoundBoxIndia/ (zero plaintext on shared disk)
+        LocalStorageManager.savePdfBytes(context, pdfBytes, "$baseName.enc").getOrThrow()
+        // Return transient app-private FileProvider URI strictly for immediate share/print intent
+        val shareUri = LocalStorageManager.prepareTransientShareUri(context, baseName, pdfBytes).getOrThrow()
+        pdfBytes.fill(0)
+        shareUri
     }
 }

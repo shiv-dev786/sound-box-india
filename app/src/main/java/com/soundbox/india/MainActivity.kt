@@ -288,6 +288,35 @@ private fun SoundboxRoot(
         )
     }
 
+    fun requestDisableAppLock() {
+        val host = activity
+        if (host == null || !AppLockHelper.canAuthenticate(context)) {
+            viewModel.setAppLockEnabled(false)
+            Toast.makeText(context, "Phone screen lock disabled", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (authPromptVisible || now - lastAuthPromptMs < 500L) return
+        authPromptVisible = true
+        lastAuthPromptMs = now
+        AppLockHelper.authenticate(
+            activity = host,
+            title = "Disable Phone Screen Lock",
+            subtitle = "Verify your phone's Fingerprint, Face Unlock, or PIN to turn off lock",
+            onSuccess = {
+                authPromptVisible = false
+                viewModel.setAppLockEnabled(false)
+                Toast.makeText(context, "Phone screen lock disabled", Toast.LENGTH_SHORT).show()
+            },
+            onError = { message ->
+                authPromptVisible = false
+                if (message.isNotBlank()) {
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                }
+            }
+        )
+    }
+
     LaunchedEffect(bootstrapped, settings.appLockEnabled, appUnlocked) {
         if (bootstrapped && settings.appLockEnabled && !appUnlocked) {
             triggerUnlock()
@@ -388,7 +417,7 @@ private fun SoundboxRoot(
                                 modifier = Modifier.testTag("native_screen_lock_unlock_button")
                             )
                         }
-                        if (!screenLockAvailable || !appLockError.isNullOrBlank()) {
+                        if (!screenLockAvailable) {
                             TextButton(
                                 onClick = {
                                     viewModel.setAppLockEnabled(false)
@@ -424,7 +453,8 @@ private fun SoundboxRoot(
                     fullScreenIntentAllowed = fullScreenIntentAllowed,
                     requestedRoute = requestedRoute,
                     onRouteConsumed = onRouteConsumed,
-                    onRequestEnableAppLock = { requestEnableAppLock() }
+                    onRequestEnableAppLock = { requestEnableAppLock() },
+                    onRequestDisableAppLock = { requestDisableAppLock() }
                 )
             }
         }
@@ -437,7 +467,8 @@ private fun MainScaffold(
     fullScreenIntentAllowed: Boolean,
     requestedRoute: String?,
     onRouteConsumed: () -> Unit,
-    onRequestEnableAppLock: () -> Unit
+    onRequestEnableAppLock: () -> Unit,
+    onRequestDisableAppLock: () -> Unit
 ) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
@@ -511,7 +542,27 @@ private fun MainScaffold(
     }
 
     fun handleOpenSavedFile(file: SavedLocalFile) {
-        if (file.name.endsWith(".enc", ignoreCase = true)) {
+        if (LocalStorageManager.isEncryptedExport(file.name)) {
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    LocalStorageManager.decryptExportToShareUri(context, file)
+                }
+                result.onSuccess { (uri, mime) ->
+                    val decryptedFile = file.copy(
+                        name = file.name.removeSuffix(".enc").removeSuffix(".ENC"),
+                        uri = uri,
+                        mimeType = mime
+                    )
+                    openSavedLocalFile(context, decryptedFile)
+                }.onFailure {
+                    Toast.makeText(
+                        context,
+                        "Encrypted export could not be opened on this device",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        } else if (file.name.endsWith(".enc", ignoreCase = true)) {
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     LocalStorageManager.verifyEncryptedBackup(context, file)
@@ -804,8 +855,7 @@ private fun MainScaffold(
                     onOpenCustomTemplates = { navController.navigate("payment-announcement") },
                     onToggleAppLock = { enable ->
                         if (!enable) {
-                            viewModel.setAppLockEnabled(false)
-                            Toast.makeText(context, "Phone screen lock disabled", Toast.LENGTH_SHORT).show()
+                            onRequestDisableAppLock()
                         } else {
                             onRequestEnableAppLock()
                         }
@@ -1127,7 +1177,7 @@ private suspend fun exportPdfReport(
     }
     result.onSuccess { uri ->
         onSaved()
-        Toast.makeText(context, "Saved PDF to Documents/SoundBoxIndia", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Saved encrypted PDF to Documents/SoundBoxIndia", Toast.LENGTH_SHORT).show()
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)
@@ -1141,7 +1191,7 @@ private suspend fun exportPdfReport(
         }
     }.onFailure { error ->
         AppLog.warn("pdf", "PDF generation failed", error)
-        Toast.makeText(context, "Could not create PDF report", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Could not create encrypted PDF report", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -1151,11 +1201,20 @@ private suspend fun exportCsvReport(
     onSaved: () -> Unit = {}
 ) {
     val saved = withContext(Dispatchers.IO) {
-        LocalStorageManager.saveCsvReport(context, csv)
+        runCatching {
+            val baseName = "transactions_${com.soundbox.india.core.common.Formatters.dayKey(System.currentTimeMillis())}.csv"
+            LocalStorageManager.saveCsvReport(context, csv, "$baseName.enc").getOrThrow()
+            val bytes = csv.toByteArray(Charsets.UTF_8)
+            try {
+                LocalStorageManager.prepareTransientShareUri(context, baseName, bytes).getOrThrow()
+            } finally {
+                bytes.fill(0)
+            }
+        }
     }
     saved.onSuccess { uri ->
         onSaved()
-        Toast.makeText(context, "Saved CSV to Documents/SoundBoxIndia", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Saved encrypted CSV to Documents/SoundBoxIndia", Toast.LENGTH_SHORT).show()
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/csv"
             putExtra(Intent.EXTRA_STREAM, uri)
@@ -1166,10 +1225,10 @@ private suspend fun exportCsvReport(
             context.startActivity(Intent.createChooser(intent, "Share CSV Report"))
         } catch (error: RuntimeException) {
             AppLog.warn("csv", "No activity accepted CSV share", error)
-            shareText(context, csv)
         }
-    }.onFailure {
-        shareText(context, csv)
+    }.onFailure { error ->
+        AppLog.warn("csv", "Encrypted CSV export failed", error)
+        Toast.makeText(context, "Could not create encrypted CSV export", Toast.LENGTH_SHORT).show()
     }
 }
 

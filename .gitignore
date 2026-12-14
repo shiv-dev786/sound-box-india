@@ -4,21 +4,30 @@
 *.env
 keystore.properties
 secrets.properties
+signing.properties
+release-signing.properties
 local.properties
 google-services.json
 service-account*.json
 *credentials*.json
 KEYSTORE-CREDENTIALS.txt
+*secret*.txt
+*password*.txt
 
-# Keystores, certificates & private keys - never commit
+# Keystores, certificates, encoded keys & local encrypted exports - never commit
 *.jks
 *.keystore
+*.jks.base64
+*.keystore.base64
+!debug.keystore.base64
+*.b64
 *.p12
 *.pfx
 *.pem
 *.key
 *.crt
 *.cer
+*.enc
 
 # Build outputs & caches
 build/

@@ -42,9 +42,10 @@ data class EncryptedBackupSummary(
  * Manages 100% offline, user-visible local storage in `Documents/SoundBoxIndia/` using Android
  * Scoped Storage (`MediaStore.Files` on Android 10+ and app-scoped external Documents on API 26-28).
  *
- * Sensitive backup bundles (`.enc`) are end-to-end encrypted with Android Keystore AES-256-GCM
- * (`AES/GCM/NoPadding` with a fresh random IV per export) so external apps or file browsers cannot
- * read raw shop or payment data.
+ * All sensitive payment backups and exports (`.enc`, `.csv.enc`, `.pdf.enc`) stored in
+ * `Documents/SoundBoxIndia/` are end-to-end encrypted with Android Keystore AES-256-GCM
+ * (`AES/GCM/NoPadding` with a fresh random 96-bit IV per file) so zero unencrypted sensitive
+ * payment or merchant payloads are persisted to shared disk.
  *
  * Zero cloud services and zero restricted `MANAGE_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE`
  * permissions are required, keeping Google Play Protect completely clean.
@@ -60,12 +61,43 @@ object LocalStorageManager {
     private const val MIME_PDF = "application/pdf"
     private const val MIME_CSV = "text/csv"
     private const val MIME_PNG = "image/png"
+    private const val TRANSIENT_SHARE_DIR = "reports"
 
     private val relativePath: String
         get() = "${Environment.DIRECTORY_DOCUMENTS}/$FOLDER_NAME"
 
     private val picturesRelativePath: String
         get() = "${Environment.DIRECTORY_PICTURES}/$FOLDER_NAME"
+
+    /**
+     * Strips path separators, traversal segments, and control characters from any file name before
+     * resolving it inside app storage or MediaStore.
+     */
+    internal fun sanitizeFileName(raw: String): String {
+        val base = raw.substringAfterLast('/').substringAfterLast('\\')
+            .filter { !it.isISOControl() }
+            .replace("..", "_")
+            .trim()
+        require(base.isNotEmpty() && base != "." && base != "..") {
+            "Invalid file name"
+        }
+        return base.take(120)
+    }
+
+    /**
+     * Resolves [rawName] strictly inside [baseDir] and enforces a canonical path boundary check
+     * so path traversal can never escape the intended directory.
+     */
+    internal fun resolveConfinedFile(baseDir: File, rawName: String): File {
+        val safeName = sanitizeFileName(rawName)
+        val canonicalBase = baseDir.canonicalFile
+        val candidate = File(canonicalBase, safeName).canonicalFile
+        val requiredPrefix = canonicalBase.path + File.separator
+        require(candidate.path.startsWith(requiredPrefix)) {
+            "Resolved file path escapes target directory"
+        }
+        return candidate
+    }
 
     /**
      * Builds an AES-256-GCM encrypted backup bundle (`.enc`) backed by Android Keystore and saves
@@ -106,7 +138,11 @@ object LocalStorageManager {
             put("transactions", array)
         }
         val plainBytes = root.toString().toByteArray(StandardCharsets.UTF_8)
-        val encryptedBytes = SecretBox.encryptBytes(plainBytes)
+        val encryptedBytes = try {
+            SecretBox.encryptBytes(plainBytes)
+        } finally {
+            plainBytes.fill(0)
+        }
         saveBytes(context, BACKUP_FILE_NAME, MIME_ENCRYPTED, encryptedBytes).getOrThrow()
     }
 
@@ -118,42 +154,116 @@ object LocalStorageManager {
         val sealed = context.contentResolver.openInputStream(file.uri)?.use { it.readBytes() }
             ?: error("Unable to open encrypted backup")
         val plainBytes = SecretBox.decryptBytes(sealed)
-        val json = JSONObject(String(plainBytes, StandardCharsets.UTF_8))
-        val count = json.optInt("count", 0)
-        val totalRaw = json.optString("totalAmount", "0").ifBlank { "0" }
-        val totalFormatted = runCatching {
-            Formatters.money(java.math.BigDecimal(totalRaw))
-        }.getOrDefault("₹$totalRaw")
-        EncryptedBackupSummary(
-            fileName = file.name,
-            exportedAtReadable = json.optString("exportedAtReadable", Formatters.dateTime(file.modifiedMs)),
-            shopName = json.optString("shopName", ""),
-            transactionCount = count,
-            totalAmountText = totalFormatted
-        )
+        try {
+            val json = JSONObject(String(plainBytes, StandardCharsets.UTF_8))
+            val count = json.optInt("count", 0)
+            val totalRaw = json.optString("totalAmount", "0").ifBlank { "0" }
+            val totalFormatted = runCatching {
+                Formatters.money(java.math.BigDecimal(totalRaw))
+            }.getOrDefault("₹$totalRaw")
+            EncryptedBackupSummary(
+                fileName = file.name,
+                exportedAtReadable = json.optString("exportedAtReadable", Formatters.dateTime(file.modifiedMs)),
+                shopName = json.optString("shopName", ""),
+                transactionCount = count,
+                totalAmountText = totalFormatted
+            )
+        } finally {
+            plainBytes.fill(0)
+        }
     }
 
+    /**
+     * Encrypts a CSV transaction report with Android Keystore AES-256-GCM and stores it as a
+     * `.csv.enc` file inside `Documents/SoundBoxIndia/` so zero raw payment CSV rests on disk.
+     */
     fun saveCsvReport(
         context: Context,
         csvContent: String,
-        fileName: String = "transactions_${Formatters.dayKey(System.currentTimeMillis())}.csv"
-    ): Result<Uri> = saveBytes(
-        context = context,
-        fileName = fileName,
-        mimeType = MIME_CSV,
-        bytes = csvContent.toByteArray(StandardCharsets.UTF_8)
-    )
+        fileName: String = "transactions_${Formatters.dayKey(System.currentTimeMillis())}.csv.enc"
+    ): Result<Uri> = runCatching {
+        val encryptedName = if (fileName.endsWith(".enc", ignoreCase = true)) fileName else "$fileName.enc"
+        val plainBytes = csvContent.toByteArray(StandardCharsets.UTF_8)
+        val encryptedBytes = try {
+            SecretBox.encryptBytes(plainBytes)
+        } finally {
+            plainBytes.fill(0)
+        }
+        saveBytes(
+            context = context,
+            fileName = encryptedName,
+            mimeType = MIME_ENCRYPTED,
+            bytes = encryptedBytes
+        ).getOrThrow()
+    }
 
+    /**
+     * Encrypts a PDF collection report with Android Keystore AES-256-GCM and stores it as a
+     * `.pdf.enc` file inside `Documents/SoundBoxIndia/` so zero raw payment PDF rests on disk.
+     */
     fun savePdfBytes(
         context: Context,
         pdfBytes: ByteArray,
-        fileName: String = "daily_report_${Formatters.dayKey(System.currentTimeMillis())}.pdf"
-    ): Result<Uri> = saveBytes(
-        context = context,
-        fileName = fileName,
-        mimeType = MIME_PDF,
-        bytes = pdfBytes
-    )
+        fileName: String = "daily_report_${Formatters.dayKey(System.currentTimeMillis())}.pdf.enc"
+    ): Result<Uri> = runCatching {
+        val encryptedName = if (fileName.endsWith(".enc", ignoreCase = true)) fileName else "$fileName.enc"
+        val encryptedBytes = SecretBox.encryptBytes(pdfBytes)
+        saveBytes(
+            context = context,
+            fileName = encryptedName,
+            mimeType = MIME_ENCRYPTED,
+            bytes = encryptedBytes
+        ).getOrThrow()
+    }
+
+    /**
+     * Prepares a temporary, app-private `FileProvider` URI inside `cacheDir/reports/` strictly
+     * for user-initiated sharing or viewing, never persisted in shared `Documents/SoundBoxIndia/`.
+     */
+    fun prepareTransientShareUri(
+        context: Context,
+        fileName: String,
+        bytes: ByteArray
+    ): Result<Uri> = runCatching {
+        val shareDir = File(context.cacheDir, TRANSIENT_SHARE_DIR).apply { mkdirs() }
+        val outFile = resolveConfinedFile(shareDir, fileName)
+        FileOutputStream(outFile).use { stream ->
+            stream.write(bytes)
+            stream.flush()
+        }
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+    }
+
+    /**
+     * Decrypts an encrypted `.pdf.enc` or `.csv.enc` export on demand when the user taps Open/Share,
+     * returning a transient app-private `FileProvider` URI and inferred target MIME type.
+     */
+    fun decryptExportToShareUri(
+        context: Context,
+        file: SavedLocalFile
+    ): Result<Pair<Uri, String>> = runCatching {
+        val sealed = context.contentResolver.openInputStream(file.uri)?.use { it.readBytes() }
+            ?: error("Unable to open encrypted export")
+        val plainBytes = SecretBox.decryptBytes(sealed)
+        try {
+            val baseName = file.name.removeSuffix(".enc").removeSuffix(".ENC")
+            val mime = inferMimeType(baseName)
+            val uri = prepareTransientShareUri(context, baseName, plainBytes).getOrThrow()
+            uri to mime
+        } finally {
+            plainBytes.fill(0)
+        }
+    }
+
+    /** Deletes any transient decrypted share files from app-private cache. */
+    fun purgeTransientExports(context: Context) {
+        runCatching {
+            val shareDir = File(context.cacheDir, TRANSIENT_SHARE_DIR)
+            if (shareDir.exists()) {
+                shareDir.listFiles()?.forEach { child -> runCatching { child.deleteRecursively() } }
+            }
+        }
+    }
 
     /**
      * Saves a high-resolution shop QR standee PNG into `Pictures/SoundBoxIndia/` (so it appears
@@ -165,14 +275,15 @@ object LocalStorageManager {
         pngBytes: ByteArray,
         fileName: String = "shop_upi_qr_${Formatters.dayKey(System.currentTimeMillis())}.png"
     ): Result<Uri> = runCatching {
-        runCatching { saveBytes(context, fileName, MIME_PNG, pngBytes) }
+        val safeName = sanitizeFileName(fileName)
+        runCatching { saveBytes(context, safeName, MIME_PNG, pngBytes) }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            saveImageToPicturesMediaStore(context, fileName, pngBytes)
+            saveImageToPicturesMediaStore(context, safeName, pngBytes)
         } else {
             val base = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir
             val dir = File(base, FOLDER_NAME).apply { mkdirs() }
-            val outFile = File(dir, fileName)
+            val outFile = resolveConfinedFile(dir, safeName)
             FileOutputStream(outFile).use { stream ->
                 stream.write(pngBytes)
                 stream.flush()
@@ -180,7 +291,7 @@ object LocalStorageManager {
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
         }
     }.onFailure { error ->
-        AppLog.warn("storage", "Failed to save QR PNG $fileName", error)
+        AppLog.warn("storage", "Failed to save QR PNG", error)
     }
 
     fun saveBytes(
@@ -189,13 +300,14 @@ object LocalStorageManager {
         mimeType: String,
         bytes: ByteArray
     ): Result<Uri> = runCatching {
+        val safeName = sanitizeFileName(fileName)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            saveWithMediaStore(context, fileName, mimeType, bytes)
+            saveWithMediaStore(context, safeName, mimeType, bytes)
         } else {
-            saveWithLegacyAppDocs(context, fileName, bytes)
+            saveWithLegacyAppDocs(context, safeName, bytes)
         }
     }.onFailure { error ->
-        AppLog.warn("storage", "Failed to save $fileName to $DISPLAY_PATH", error)
+        AppLog.warn("storage", "Failed to save file to $DISPLAY_PATH", error)
     }
 
     fun listSavedFiles(context: Context): List<SavedLocalFile> = runCatching {
@@ -211,15 +323,8 @@ object LocalStorageManager {
             context.contentResolver.delete(file.uri, null, null) > 0
         } else {
             val dir = legacyDocsDir(context).canonicalFile
-            val safeName = File(file.name).name
-            if (safeName.isBlank()) return@runCatching false
-            val target = File(dir, safeName).canonicalFile
-            val prefix = dir.path + File.separator
-            if (target.path.startsWith(prefix) && target.exists() && target.isFile) {
-                target.delete()
-            } else {
-                false
-            }
+            val target = resolveConfinedFile(dir, file.name)
+            if (target.exists() && target.isFile) target.delete() else false
         }
     }.getOrDefault(false)
 
@@ -228,6 +333,10 @@ object LocalStorageManager {
             setDataAndType(file.uri, file.mimeType)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+
+    fun isEncryptedExport(fileName: String): Boolean =
+        fileName.endsWith(".pdf.enc", ignoreCase = true) ||
+            fileName.endsWith(".csv.enc", ignoreCase = true)
 
     fun formatFileSize(bytes: Long): String = when {
         bytes < 1024L -> "${bytes.coerceAtLeast(0L)} B"
@@ -359,7 +468,7 @@ object LocalStorageManager {
     }
 
     private fun saveWithLegacyAppDocs(context: Context, fileName: String, bytes: ByteArray): Uri {
-        val outFile = File(legacyDocsDir(context), fileName)
+        val outFile = resolveConfinedFile(legacyDocsDir(context), fileName)
         FileOutputStream(outFile).use { stream ->
             stream.write(bytes)
             stream.flush()

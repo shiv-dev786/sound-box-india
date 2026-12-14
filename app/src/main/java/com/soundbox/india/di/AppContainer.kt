@@ -5,6 +5,7 @@ import com.soundbox.india.BuildConfig
 import com.soundbox.india.core.common.AppLog
 import com.soundbox.india.core.security.SecretBox
 import com.soundbox.india.data.CustomAppRepository
+import com.soundbox.india.data.LocalStorageManager
 import com.soundbox.india.data.SettingsRepository
 import com.soundbox.india.data.StaffRepository
 import com.soundbox.india.data.TransactionRepository
@@ -152,11 +153,13 @@ class AppContainer(context: Context) {
     suspend fun clearAllData() = withContext(Dispatchers.IO) {
         runCatching { db.clearAllTables() }
             .onFailure { AppLog.warn("db", "Failed clearing database tables", it) }
+        LocalStorageManager.purgeTransientExports(appContext)
         Unit
     }
 
-    /** Deletes only files that belonged to the removed payment QR feature. */
+    /** Deletes legacy QR files and any transient share cache files from previous sessions. */
     private fun purgeLegacyQrFiles() {
+        LocalStorageManager.purgeTransientExports(appContext)
         listOf(
             File(appContext.filesDir, "payment_qr"),
             File(appContext.cacheDir, "qr_share"),

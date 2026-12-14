@@ -151,7 +151,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setProfileName(value: String) =
-        edit { it[Keys.PROFILE_NAME] = SecretBox.write(value.trim().take(MAX_PROFILE_NAME)) }
+        edit { writeEncrypted(it, Keys.PROFILE_NAME, value.trim().take(MAX_PROFILE_NAME)) }
 
     suspend fun purgeLegacyQrData() = edit { prefs ->
         prefs.remove(Keys.LEGACY_UPI_ID)
@@ -168,10 +168,10 @@ class SettingsRepository(private val context: Context) {
     suspend fun setSmsMode(value: Boolean) = edit { it[Keys.SMS_MODE] = value }
 
     suspend fun setEndingNote(value: String) =
-        edit { it[Keys.ENDING_NOTE] = SecretBox.write(value.trim().take(MAX_NOTE)) }
+        edit { writeEncrypted(it, Keys.ENDING_NOTE, value.trim().take(MAX_NOTE)) }
 
     suspend fun setThankYouMessage(value: String) =
-        edit { it[Keys.THANK_YOU] = SecretBox.write(value.trim().take(MAX_NOTE)) }
+        edit { writeEncrypted(it, Keys.THANK_YOU, value.trim().take(MAX_NOTE)) }
 
     suspend fun setOnboardingComplete(value: Boolean) = edit { it[Keys.ONBOARDING] = value }
 
@@ -191,22 +191,22 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMerchantEnabled(value: Boolean) = edit { it[Keys.MERCHANT_ENABLED] = value }
 
     suspend fun setShopName(value: String) =
-        edit { it[Keys.SHOP_NAME] = SecretBox.write(value.trim().take(MAX_SHOP_NAME)) }
+        edit { writeEncrypted(it, Keys.SHOP_NAME, value.trim().take(MAX_SHOP_NAME)) }
 
     suspend fun setShopLocation(value: String) =
-        edit { it[Keys.SHOP_LOCATION] = SecretBox.write(value.trim().take(MAX_SHOP_NAME)) }
+        edit { writeEncrypted(it, Keys.SHOP_LOCATION, value.trim().take(MAX_SHOP_NAME)) }
 
     suspend fun setUpiId(value: String) =
-        edit { it[Keys.MERCHANT_UPI_ID] = SecretBox.write(value.trim().take(MAX_UPI_ID)) }
+        edit { writeEncrypted(it, Keys.MERCHANT_UPI_ID, value.trim().take(MAX_UPI_ID)) }
 
     suspend fun setOpeningSentence(value: String) =
-        edit { it[Keys.OPENING_SENTENCE] = SecretBox.write(value.trim().take(MAX_NOTE)) }
+        edit { writeEncrypted(it, Keys.OPENING_SENTENCE, value.trim().take(MAX_NOTE)) }
 
     suspend fun setPaymentTemplate(value: String) =
-        edit { it[Keys.PAYMENT_TEMPLATE] = SecretBox.write(value.trim().take(MAX_TEMPLATE)) }
+        edit { writeEncrypted(it, Keys.PAYMENT_TEMPLATE, value.trim().take(MAX_TEMPLATE)) }
 
     suspend fun setEndingSentence(value: String) =
-        edit { it[Keys.ENDING_SENTENCE] = SecretBox.write(value.trim().take(MAX_NOTE)) }
+        edit { writeEncrypted(it, Keys.ENDING_SENTENCE, value.trim().take(MAX_NOTE)) }
 
     suspend fun setAmountFormat(value: AmountFormat) =
         edit { it[Keys.AMOUNT_FORMAT] = value.code }
@@ -262,7 +262,27 @@ class SettingsRepository(private val context: Context) {
             Keys.OPENING_SENTENCE, Keys.PAYMENT_TEMPLATE, Keys.ENDING_SENTENCE
         ).forEach { key ->
             val stored = prefs[key].orEmpty()
-            if (stored.isNotEmpty()) prefs[key] = SecretBox.write(stored)
+            if (stored.isNotEmpty() && !SecretBox.isEncrypted(stored)) {
+                val sealed = SecretBox.tryWrite(stored)
+                if (sealed != null) prefs[key] = sealed
+            }
+        }
+    }
+
+    private fun writeEncrypted(
+        prefs: androidx.datastore.preferences.core.MutablePreferences,
+        key: Preferences.Key<String>,
+        plain: String
+    ) {
+        if (plain.isEmpty()) {
+            prefs[key] = ""
+            return
+        }
+        val sealed = SecretBox.tryWrite(plain)
+        if (sealed != null) {
+            prefs[key] = sealed
+        } else {
+            AppLog.warn("settings", "Skipped persisting sensitive setting because Android Keystore is unavailable")
         }
     }
 

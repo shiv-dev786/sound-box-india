@@ -64,10 +64,13 @@ jobs:
           fi
 
           KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
-          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
+          (
+            umask 077
+            printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
+          )
           chmod 600 "$KEYSTORE_PATH"
 
-          KEYSTORE_INFO=$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$SOUNDBOX_STORE_PASSWORD" -alias "$SOUNDBOX_KEY_ALIAS")
+          KEYSTORE_INFO=$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass:env SOUNDBOX_STORE_PASSWORD -alias "$SOUNDBOX_KEY_ALIAS")
           DETECTED_TYPE=$(printf '%s\n' "$KEYSTORE_INFO" | awk -F': ' '/Keystore type:/ {print $2; exit}')
           STORE_TYPE="${DETECTED_TYPE:-PKCS12}"
           EXPECTED_SHA256=$(printf '%s\n' "$KEYSTORE_INFO" | awk -F'SHA256: ' '/SHA256:/ {gsub(/[: \r\t]/, "", $2); print tolower($2); exit}')
@@ -76,7 +79,7 @@ jobs:
             exit 1
           fi
 
-          echo "Verified release signing keystore from GitHub Secrets (alias: '${SOUNDBOX_KEY_ALIAS}', type: ${STORE_TYPE}, cert SHA-256: ${EXPECTED_SHA256:0:12}...)"
+          echo "Verified release signing keystore from GitHub Secrets (type: ${STORE_TYPE}, cert SHA-256: ${EXPECTED_SHA256:0:12}...)"
           echo "store_file=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
           echo "store_type=${STORE_TYPE}" >> "$GITHUB_OUTPUT"
           echo "expected_cert_sha256=${EXPECTED_SHA256}" >> "$GITHUB_OUTPUT"

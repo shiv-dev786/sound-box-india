@@ -7,17 +7,16 @@ import com.soundbox.india.core.security.SecretText
 
 /**
  * Room converter for sensitive columns. Encryption is idempotent: an already-sealed envelope is
- * written back unchanged, so copying legacy rows through the DAO never double-encrypts them.
- * Both directions are wrapped defensively so Keystore quirks never crash Room queries at startup.
+ * written back unchanged, so migrating legacy rows never double-encrypts them.
+ *
+ * Writes fail closed via [SecretBox.write] so unencrypted payment amounts, payer names, or staff
+ * phone numbers are never persisted to SQLite in plaintext.
  */
 class SecretTextConverter {
 
     @TypeConverter
     fun toStored(value: SecretText?): String? = value?.let { secret ->
-        runCatching { SecretBox.write(secret.value) }.getOrElse { error ->
-            AppLog.warn("secret", "Room SecretTextConverter write fallback", error)
-            secret.value
-        }
+        SecretBox.write(secret.value)
     }
 
     @TypeConverter
