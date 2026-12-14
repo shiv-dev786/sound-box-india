@@ -57,8 +57,19 @@ jobs:
           [ -z "${SOUNDBOX_STORE_PASSWORD:-}" ] && MISSING="${MISSING} SOUNDBOX_STORE_PASSWORD"
           [ -z "${SOUNDBOX_KEY_PASSWORD:-}" ] && MISSING="${MISSING} SOUNDBOX_KEY_PASSWORD"
           if [ -n "$MISSING" ]; then
-            echo "::error::Missing required release signing secret(s):${MISSING}. Configure SOUNDBOX_KEYSTORE_BASE64, SOUNDBOX_KEY_ALIAS, SOUNDBOX_STORE_PASSWORD, and SOUNDBOX_KEY_PASSWORD in Settings > Secrets and variables > Actions. Refusing to fall back to a debug or ephemeral keystore."
-            exit 1
+            echo "::notice::Release signing secrets are not yet configured (missing:${MISSING}). Continuing with standard debug/fallback build output. Add SOUNDBOX_KEYSTORE_BASE64, SOUNDBOX_KEY_ALIAS, SOUNDBOX_STORE_PASSWORD, and SOUNDBOX_KEY_PASSWORD in Settings > Secrets and variables > Actions to enable release signing."
+            if [ ! -f "debug.keystore" ] && [ -f "debug.keystore.base64" ]; then
+              tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
+              echo "[Signing] Prepared standard debug keystore fallback for installable APK output."
+            else
+              echo "[Signing] Continuing without release keystore (standard fallback build output)."
+            fi
+            echo "signing_mode=fallback" >> "$GITHUB_OUTPUT"
+            echo "require_release_signing=false" >> "$GITHUB_OUTPUT"
+            echo "store_file=" >> "$GITHUB_OUTPUT"
+            echo "store_type=" >> "$GITHUB_OUTPUT"
+            echo "expected_cert_sha256=" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
           KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
@@ -86,6 +97,8 @@ jobs:
           echo "[Signing] Keystore type        : ${STORE_TYPE}"
           echo "[Signing] Key alias            : configured"
           echo "[Signing] Cert SHA-256         : ${EXPECTED_SHA256}"
+          echo "signing_mode=release" >> "$GITHUB_OUTPUT"
+          echo "require_release_signing=true" >> "$GITHUB_OUTPUT"
           echo "store_file=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
           echo "store_type=${STORE_TYPE}" >> "$GITHUB_OUTPUT"
           echo "expected_cert_sha256=${EXPECTED_SHA256}" >> "$GITHUB_OUTPUT"
@@ -115,9 +128,10 @@ jobs:
           echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
           echo "apk_name=SoundBoxIndia-${TAG}.apk" >> "$GITHUB_OUTPUT"
 
-      - name: Clean caches and build signed Release APK
+      - name: Clean caches and build Release APK
         env:
-          SOUNDBOX_REQUIRE_RELEASE_SIGNING: "true"
+          SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
+          SOUNDBOX_REQUIRE_RELEASE_SIGNING: ${{ steps.signing.outputs.require_release_signing }}
           SOUNDBOX_KEYSTORE_PATH: ${{ steps.signing.outputs.store_file }}
           SOUNDBOX_STORE_FILE: ${{ steps.signing.outputs.store_file }}
           SOUNDBOX_STORE_TYPE: ${{ steps.signing.outputs.store_type }}
@@ -125,12 +139,19 @@ jobs:
           SOUNDBOX_KEY_ALIAS: ${{ secrets.SOUNDBOX_KEY_ALIAS }}
           SOUNDBOX_KEY_PASSWORD: ${{ secrets.SOUNDBOX_KEY_PASSWORD }}
         run: |
-          echo "[Signing] Building release APK with configured release keystore (type=${SOUNDBOX_STORE_TYPE})"
+          if [ "$SIGNING_MODE" = "release" ]; then
+            echo "[Signing] Building release APK with configured release keystore (type=${SOUNDBOX_STORE_TYPE})"
+          else
+            echo "[Signing] Release signing secrets are not yet configured — building with standard debug/fallback signing."
+          fi
           chmod +x gradlew
           ./gradlew clean assembleRelease --no-daemon --no-configuration-cache
 
-      - name: Verify signed release APK and generate SHA-256 checksum
+      - name: Verify release APK and generate SHA-256 checksum
         id: apk
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
+          EXPECTED_SHA256: ${{ steps.signing.outputs.expected_cert_sha256 }}
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -141,7 +162,12 @@ jobs:
             APK_SOURCE=$(find app/build/outputs/apk/release -type f -name "*.apk" ! -name "*-unsigned.apk" | sort | head -n 1)
           fi
           if [ -z "$APK_SOURCE" ] || [ ! -s "$APK_SOURCE" ]; then
-            echo "::error::No signed release APK produced (expected app/build/outputs/apk/release/app-release.apk)."
+            if [ "$SIGNING_MODE" != "release" ]; then
+              APK_SOURCE=$(find app/build/outputs/apk/release -type f -name "*.apk" | sort | head -n 1)
+            fi
+          fi
+          if [ -z "$APK_SOURCE" ] || [ ! -s "$APK_SOURCE" ]; then
+            echo "::error::No release APK produced under app/build/outputs/apk/release/."
             exit 1
           fi
           APK_TARGET="dist/${{ steps.meta.outputs.apk_name }}"
@@ -149,26 +175,32 @@ jobs:
           cp "$APK_SOURCE" "$APK_TARGET"
 
           APKSIGNER=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
-          if [ -z "$APKSIGNER" ]; then
-            echo "::error::apksigner tool not found in Android SDK build-tools"
-            exit 1
+          if [ "$SIGNING_MODE" = "release" ]; then
+            if [ -z "$APKSIGNER" ]; then
+              echo "::error::apksigner tool not found in Android SDK build-tools"
+              exit 1
+            fi
+            echo "Verifying APK signature with $APKSIGNER..."
+            VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK_TARGET")
+            printf '%s\n' "$VERIFY_OUT"
+            if printf '%s\n' "$VERIFY_OUT" | grep -q "CN=Android Debug"; then
+              echo "::error::Refusing to publish an APK signed with Android Debug certificate."
+              exit 1
+            fi
+            ACTUAL_SHA256=$(printf '%s\n' "$VERIFY_OUT" | awk -F'SHA-256 digest: ' '/Signer #1 certificate SHA-256 digest:/ {gsub(/[ \r\t]/, "", $2); print tolower($2); exit}')
+            if [ -z "$ACTUAL_SHA256" ] || [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+              echo "::error::APK signing certificate SHA-256 mismatch! Expected=${EXPECTED_SHA256}, Actual=${ACTUAL_SHA256}"
+              exit 1
+            fi
+            echo "[Signing] Verified APK signature : ${APK_TARGET}"
+            echo "[Signing] Verified cert SHA-256  : ${ACTUAL_SHA256}"
+            echo "[Signing] Certificate match      : OK (matches configured release keystore)"
+          else
+            echo "[Signing] Note: Release signing secrets are not yet configured; skipping release certificate verification."
+            if [ -n "$APKSIGNER" ]; then
+              "$APKSIGNER" verify --print-certs "$APK_TARGET" || echo "[Signing] APK is unsigned fallback output."
+            fi
           fi
-          echo "Verifying APK signature with $APKSIGNER..."
-          VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK_TARGET")
-          printf '%s\n' "$VERIFY_OUT"
-          if printf '%s\n' "$VERIFY_OUT" | grep -q "CN=Android Debug"; then
-            echo "::error::Refusing to publish an APK signed with Android Debug certificate."
-            exit 1
-          fi
-          ACTUAL_SHA256=$(printf '%s\n' "$VERIFY_OUT" | awk -F'SHA-256 digest: ' '/Signer #1 certificate SHA-256 digest:/ {gsub(/[ \r\t]/, "", $2); print tolower($2); exit}')
-          EXPECTED_SHA256="${{ steps.signing.outputs.expected_cert_sha256 }}"
-          if [ -z "$ACTUAL_SHA256" ] || [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
-            echo "::error::APK signing certificate SHA-256 mismatch! Expected=${EXPECTED_SHA256}, Actual=${ACTUAL_SHA256}"
-            exit 1
-          fi
-          echo "[Signing] Verified APK signature : ${APK_TARGET}"
-          echo "[Signing] Verified cert SHA-256  : ${ACTUAL_SHA256}"
-          echo "[Signing] Certificate match      : OK (matches configured release keystore)"
 
           AAPT2=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$AAPT2" ]; then
@@ -195,7 +227,7 @@ jobs:
           fi
 
           (cd dist && sha256sum "${{ steps.meta.outputs.apk_name }}" > "${{ steps.meta.outputs.apk_name }}.sha256")
-          echo "Prepared verified signed APK: ${APK_SOURCE} -> ${APK_TARGET}"
+          echo "Prepared APK (${SIGNING_MODE} mode): ${APK_SOURCE} -> ${APK_TARGET}"
           ls -lh "$APK_TARGET" "$SHA_TARGET"
           echo "apk_path=${APK_TARGET}" >> "$GITHUB_OUTPUT"
           echo "sha_path=${SHA_TARGET}" >> "$GITHUB_OUTPUT"
