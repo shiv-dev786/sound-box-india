@@ -88,8 +88,37 @@ class UpdateLogicTest {
     @Test
     fun `release version name prefers the tag`() {
         assertEquals("1.0", UpdateLogic.releaseVersionName("v1.0-2", "Release", "fallback"))
+        assertEquals("1.0.1", UpdateLogic.releaseVersionName("v1.0.1", "Sound Box India v1.0.1", "1.0.0"))
         assertEquals("Release", UpdateLogic.releaseVersionName("v", "Release", "fallback"))
         assertEquals("fallback", UpdateLogic.releaseVersionName(null, null, "fallback"))
+    }
+
+    @Test
+    fun `v1_0_1 release tag and versionCode 4 align for upgrades and up-to-date checks`() {
+        val body = """
+            ### Sound Box India v1.0.1
+            versionCode: 4
+
+            - Clean Settings screen and Play Protect-safe signing
+        """.trimIndent()
+
+        val parsedCode = UpdateLogic.parseVersionCode("v1.0.1", body)
+        val parsedName = UpdateLogic.releaseVersionName("v1.0.1", "Sound Box India v1.0.1", "1.0.0")
+        assertEquals(4, parsedCode)
+        assertEquals("1.0.1", parsedName)
+
+        // Installed 1.0.0 (versionCode 3) -> update available
+        assertTrue(UpdateLogic.isNewer(parsedCode!!, 3))
+        assertTrue(UpdateLogic.isSemverNewer(parsedName, "1.0.0"))
+
+        // Installed 1.0.1 (versionCode 4) -> already up to date
+        assertFalse(UpdateLogic.isNewer(parsedCode, 4))
+        assertFalse(UpdateLogic.isSemverNewer(parsedName, "1.0.1"))
+
+        // Technical versionCode line is stripped from user-visible release notes
+        val sanitized = UpdateLogic.sanitizeReleaseNotes(body)
+        assertFalse(sanitized.contains("versionCode"))
+        assertTrue(sanitized.contains("Clean Settings screen"))
     }
 
     @Test

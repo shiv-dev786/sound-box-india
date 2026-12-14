@@ -11,8 +11,8 @@
 [![Offline](https://img.shields.io/badge/Storage-100%25%20Offline-F37021?style=for-the-badge)](#100-offline-local-storage--aes-256-encryption)
 [![Play Protect Safe](https://img.shields.io/badge/Google%20Play%20Protect-Safe%20Permissions-1446A0?style=for-the-badge)](#play-protect-safe-permissions)
 
-**Download Latest Android Soundbox APK (`v1.0.0`):**  
-👉 [**Download SoundBoxIndia-v1.0.0.apk from GitHub Releases**](https://github.com/shiv-dev786/sound-box-india/releases/latest)
+**Download Latest Android Soundbox APK (`v1.0.1`):**  
+👉 [**Download SoundBoxIndia-v1.0.1.apk from GitHub Releases**](https://github.com/shiv-dev786/sound-box-india/releases/latest)
 
 </div>
 
@@ -72,7 +72,7 @@ Whenever a customer pays via **Google Pay (GPay), PhonePe, Paytm, BHIM UPI, Amaz
 ## How to Download & Install the Android Soundbox APK
 
 1. Open the [**GitHub Releases**](https://github.com/shiv-dev786/sound-box-india/releases/latest) page.
-2. Under **Assets**, tap **`SoundBoxIndia-v1.0.0.apk`** to download the Android APK.
+2. Under **Assets**, tap **`SoundBoxIndia-v1.0.1.apk`** to download the Android APK.
 3. Open the downloaded `.apk` file on your Android phone (allow installing from your browser/Files app if prompted by Android).
 4. Launch **Sound Box India**, enter your **Shop Name** (optional), and grant **Notification Access** so the app can announce incoming UPI payments automatically.
 5. Tap **Test Sound** to verify volume and voice settings, and open **My QR Code** to create or print your shop's UPI standee.

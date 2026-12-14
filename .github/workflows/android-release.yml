@@ -12,9 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag to publish (e.g., v1.0.0)"
+        description: "Release tag to publish (e.g., v1.0.1)"
         required: false
-        default: "v1.0.0"
+        default: "v1.0.1"
       publish_release:
         description: "Create or update a GitHub Release with the built APK"
         type: boolean
@@ -45,60 +45,52 @@ jobs:
       - name: Configure APK signing
         id: signing
         env:
+          SOUNDBOX_KEYSTORE_BASE64: ${{ secrets.SOUNDBOX_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           SOUNDBOX_STORE_PASSWORD: ${{ secrets.SOUNDBOX_STORE_PASSWORD }}
           SOUNDBOX_KEY_ALIAS: ${{ secrets.SOUNDBOX_KEY_ALIAS }}
           SOUNDBOX_KEY_PASSWORD: ${{ secrets.SOUNDBOX_KEY_PASSWORD }}
         run: |
           set -e
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            MISSING=""
-            [ -z "$SOUNDBOX_STORE_PASSWORD" ] && MISSING="${MISSING} SOUNDBOX_STORE_PASSWORD"
-            [ -z "$SOUNDBOX_KEY_ALIAS" ] && MISSING="${MISSING} SOUNDBOX_KEY_ALIAS"
-            if [ -n "$MISSING" ]; then
-              echo "::error::ANDROID_KEYSTORE_BASE64 is set, but required signing secret(s) are missing:${MISSING}"
-              exit 1
-            fi
-            KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
-            chmod 600 "$KEYSTORE_PATH"
-            KEYSTORE_INFO=$(keytool -list -keystore "$KEYSTORE_PATH" -storepass "$SOUNDBOX_STORE_PASSWORD" -alias "$SOUNDBOX_KEY_ALIAS")
-            DETECTED_TYPE=$(printf '%s\n' "$KEYSTORE_INFO" | awk -F': ' '/Keystore type:/ {print $2; exit}')
-            STORE_TYPE="${DETECTED_TYPE:-PKCS12}"
-            echo "Verified release signing keystore from GitHub Secrets (alias: '${SOUNDBOX_KEY_ALIAS}', type: ${STORE_TYPE})"
-            echo "signing_mode=release" >> "$GITHUB_OUTPUT"
-            echo "store_file=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
-            echo "store_type=${STORE_TYPE}" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::ANDROID_KEYSTORE_BASE64 is not configured in GitHub Secrets. Building with a non-debug CI test keystore for verification only; GitHub Release publication is skipped until ANDROID_KEYSTORE_BASE64, SOUNDBOX_STORE_PASSWORD, SOUNDBOX_KEY_ALIAS, and SOUNDBOX_KEY_PASSWORD are configured in Settings > Secrets and variables > Actions."
-            KEYSTORE_PATH="${RUNNER_TEMP}/ci-verify.keystore"
-            EPHEMERAL_PASS=$(openssl rand -hex 24)
-            echo "::add-mask::${EPHEMERAL_PASS}"
-            keytool -genkeypair -v \
-              -keystore "$KEYSTORE_PATH" \
-              -storetype PKCS12 \
-              -alias soundboxci \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -storepass "$EPHEMERAL_PASS" \
-              -keypass "$EPHEMERAL_PASS" \
-              -dname "CN=Sound Box India CI Verification, O=Sound Box India, C=IN"
-            chmod 600 "$KEYSTORE_PATH"
-            echo "signing_mode=ci-verify-only" >> "$GITHUB_OUTPUT"
-            echo "store_file=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
-            echo "store_type=PKCS12" >> "$GITHUB_OUTPUT"
-            {
-              echo "FALLBACK_STORE_PASSWORD=${EPHEMERAL_PASS}"
-              echo "FALLBACK_KEY_ALIAS=soundboxci"
-              echo "FALLBACK_KEY_PASSWORD=${EPHEMERAL_PASS}"
-            } >> "$GITHUB_ENV"
+          KEYSTORE_B64="${SOUNDBOX_KEYSTORE_BASE64:-$ANDROID_KEYSTORE_BASE64}"
+          MISSING=""
+          [ -z "$KEYSTORE_B64" ] && MISSING="${MISSING} SOUNDBOX_KEYSTORE_BASE64"
+          [ -z "$SOUNDBOX_STORE_PASSWORD" ] && MISSING="${MISSING} SOUNDBOX_STORE_PASSWORD"
+          [ -z "$SOUNDBOX_KEY_ALIAS" ] && MISSING="${MISSING} SOUNDBOX_KEY_ALIAS"
+          [ -z "$SOUNDBOX_KEY_PASSWORD" ] && MISSING="${MISSING} SOUNDBOX_KEY_PASSWORD"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required release signing secret(s):${MISSING}. Configure SOUNDBOX_KEYSTORE_BASE64, SOUNDBOX_KEY_ALIAS, SOUNDBOX_STORE_PASSWORD, and SOUNDBOX_KEY_PASSWORD in Settings > Secrets and variables > Actions. Refusing to fall back to a mismatched or ephemeral keystore."
+            exit 1
           fi
 
-      - name: Resolve version tag
+          KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
+          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+
+          KEYSTORE_INFO=$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$SOUNDBOX_STORE_PASSWORD" -alias "$SOUNDBOX_KEY_ALIAS")
+          DETECTED_TYPE=$(printf '%s\n' "$KEYSTORE_INFO" | awk -F': ' '/Keystore type:/ {print $2; exit}')
+          STORE_TYPE="${DETECTED_TYPE:-PKCS12}"
+          EXPECTED_SHA256=$(printf '%s\n' "$KEYSTORE_INFO" | awk -F'SHA256: ' '/SHA256:/ {gsub(/[: \r\t]/, "", $2); print tolower($2); exit}')
+          if [ -z "$EXPECTED_SHA256" ]; then
+            echo "::error::Unable to extract SHA-256 certificate fingerprint from configured release keystore."
+            exit 1
+          fi
+
+          echo "Verified release signing keystore from GitHub Secrets (alias: '${SOUNDBOX_KEY_ALIAS}', type: ${STORE_TYPE}, cert SHA-256: ${EXPECTED_SHA256:0:12}...)"
+          echo "store_file=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
+          echo "store_type=${STORE_TYPE}" >> "$GITHUB_OUTPUT"
+          echo "expected_cert_sha256=${EXPECTED_SHA256}" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve version metadata and release tag
         id: meta
         run: |
           set -e
+          VER_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
+          VER_CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts | head -n 1)
+          if [ -z "$VER_NAME" ] || [ -z "$VER_CODE" ]; then
+            echo "::error::Could not parse versionName/versionCode from app/build.gradle.kts"
+            exit 1
+          fi
           if [ "${GITHUB_EVENT_NAME}" = "release" ] && [ -n "${{ github.event.release.tag_name }}" ]; then
             TAG="${{ github.event.release.tag_name }}"
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
@@ -106,20 +98,22 @@ jobs:
           elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.release_tag }}" ]; then
             TAG="${{ github.event.inputs.release_tag }}"
           else
-            VER_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
-            TAG="v${VER_NAME:-1.0.0}"
+            TAG="v${VER_NAME}"
           fi
-          echo "Resolved release tag: ${TAG}"
+          echo "Resolved release metadata: tag=${TAG}, versionName=${VER_NAME}, versionCode=${VER_CODE}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
           echo "apk_name=SoundBoxIndia-${TAG}.apk" >> "$GITHUB_OUTPUT"
 
-      - name: Clean caches and build Release APK
+      - name: Clean caches and build signed Release APK
         env:
+          SOUNDBOX_REQUIRE_RELEASE_SIGNING: "true"
           SOUNDBOX_STORE_FILE: ${{ steps.signing.outputs.store_file }}
           SOUNDBOX_STORE_TYPE: ${{ steps.signing.outputs.store_type }}
-          SOUNDBOX_STORE_PASSWORD: ${{ steps.signing.outputs.signing_mode == 'release' && secrets.SOUNDBOX_STORE_PASSWORD || env.FALLBACK_STORE_PASSWORD }}
-          SOUNDBOX_KEY_ALIAS: ${{ steps.signing.outputs.signing_mode == 'release' && secrets.SOUNDBOX_KEY_ALIAS || env.FALLBACK_KEY_ALIAS }}
-          SOUNDBOX_KEY_PASSWORD: ${{ steps.signing.outputs.signing_mode == 'release' && (secrets.SOUNDBOX_KEY_PASSWORD || secrets.SOUNDBOX_STORE_PASSWORD) || env.FALLBACK_KEY_PASSWORD }}
+          SOUNDBOX_STORE_PASSWORD: ${{ secrets.SOUNDBOX_STORE_PASSWORD }}
+          SOUNDBOX_KEY_ALIAS: ${{ secrets.SOUNDBOX_KEY_ALIAS }}
+          SOUNDBOX_KEY_PASSWORD: ${{ secrets.SOUNDBOX_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew clean assembleRelease --no-daemon --no-configuration-cache
@@ -133,30 +127,47 @@ jobs:
           find app/build/outputs/apk/release -type f -name "*.apk" -ls || true
           APK_SOURCE=$(find app/build/outputs/apk/release -type f -name "*.apk" ! -name "*-unsigned.apk" | sort | head -n 1)
           if [ -z "$APK_SOURCE" ] || [ ! -s "$APK_SOURCE" ]; then
-            echo "Error: No signed release APK produced (refusing to publish an unsigned APK)."
+            echo "::error::No signed release APK produced (refusing to publish an unsigned APK)."
             exit 1
           fi
           APK_TARGET="dist/${{ steps.meta.outputs.apk_name }}"
           SHA_TARGET="${APK_TARGET}.sha256"
           cp "$APK_SOURCE" "$APK_TARGET"
+
           APKSIGNER=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
           if [ -z "$APKSIGNER" ]; then
-            echo "Error: apksigner tool not found in Android SDK build-tools"
+            echo "::error::apksigner tool not found in Android SDK build-tools"
             exit 1
           fi
           echo "Verifying APK signature with $APKSIGNER..."
           VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK_TARGET")
           printf '%s\n' "$VERIFY_OUT"
           if printf '%s\n' "$VERIFY_OUT" | grep -q "CN=Android Debug"; then
-            echo "::error::Refusing to publish an APK signed with Android Debug certificate (triggers Google Play Protect)."
+            echo "::error::Refusing to publish an APK signed with Android Debug certificate."
             exit 1
           fi
+          ACTUAL_SHA256=$(printf '%s\n' "$VERIFY_OUT" | awk -F'SHA-256 digest: ' '/Signer #1 certificate SHA-256 digest:/ {gsub(/[ \r\t]/, "", $2); print tolower($2); exit}')
+          EXPECTED_SHA256="${{ steps.signing.outputs.expected_cert_sha256 }}"
+          if [ -z "$ACTUAL_SHA256" ] || [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "::error::APK signing certificate SHA-256 mismatch! Expected=${EXPECTED_SHA256}, Actual=${ACTUAL_SHA256}"
+            exit 1
+          fi
+          echo "Confirmed APK signing certificate matches configured release keystore."
+
           AAPT2=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$AAPT2" ]; then
             BADGING=$("$AAPT2" dump badging "$APK_TARGET")
             printf '%s\n' "$BADGING" | head -n 5
             if ! printf '%s\n' "$BADGING" | grep -q "name='com.soundbox.india'"; then
-              echo "Error: Release APK package name does not match com.soundbox.india"
+              echo "::error::Release APK package name does not match com.soundbox.india"
+              exit 1
+            fi
+            if ! printf '%s\n' "$BADGING" | grep -q "versionCode='${{ steps.meta.outputs.version_code }}'"; then
+              echo "::error::Release APK versionCode does not match ${{ steps.meta.outputs.version_code }}"
+              exit 1
+            fi
+            if ! printf '%s\n' "$BADGING" | grep -q "versionName='${{ steps.meta.outputs.version_name }}'"; then
+              echo "::error::Release APK versionName does not match ${{ steps.meta.outputs.version_name }}"
               exit 1
             fi
             for FORBIDDEN in REQUEST_INSTALL_PACKAGES READ_SMS RECEIVE_SMS QUERY_ALL_PACKAGES MANAGE_EXTERNAL_STORAGE; do
@@ -166,6 +177,7 @@ jobs:
               fi
             done
           fi
+
           (cd dist && sha256sum "${{ steps.meta.outputs.apk_name }}" > "${{ steps.meta.outputs.apk_name }}.sha256")
           echo "Prepared verified signed APK: ${APK_SOURCE} -> ${APK_TARGET}"
           ls -lh "$APK_TARGET" "$SHA_TARGET"
@@ -183,12 +195,10 @@ jobs:
 
       - name: Publish GitHub Release
         if: >-
-          steps.signing.outputs.signing_mode == 'release' && (
-            github.ref == 'refs/heads/main' ||
-            startsWith(github.ref, 'refs/tags/v') ||
-            github.event_name == 'release' ||
-            (github.event_name == 'workflow_dispatch' && inputs.publish_release)
-          )
+          github.ref == 'refs/heads/main' ||
+          startsWith(github.ref, 'refs/tags/v') ||
+          github.event_name == 'release' ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release)
         uses: softprops/action-gh-release@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -204,6 +214,7 @@ jobs:
           generate_release_notes: false
           body: |
             ### Sound Box India ${{ steps.meta.outputs.tag }}
+            versionCode: ${{ steps.meta.outputs.version_code }}
 
             - Instant UPI payment voice announcements in Hindi, English & Hinglish with 300% Loud Mode
             - Full-screen Payment Received pop-up alert with animated badge and customizable auto-dismiss
@@ -211,9 +222,9 @@ jobs:
             - Universal NPCI-compliant UPI QR generator and printable high-resolution shop standee
             - 100% offline local storage in `Documents/SoundBoxIndia/` with Android Keystore AES-256-GCM encryption
             - Optional native phone screen lock (Fingerprint, Face Unlock, or Device PIN)
-            - Google Play Protect-safe permissions and updated Sound Box India app icon
+            - Clean Settings screen, notification-based Bank SMS backup (zero SMS permissions), and Play Protect-safe signing
 
-            **Download:** Tap **`${{ steps.meta.outputs.apk_name }}`** below to install on Android 8.0+.
+            **Download:** Tap **`${{ steps.meta.outputs.apk_name }}`** below to install or upgrade on Android 8.0+.
           files: |
             ${{ steps.apk.outputs.apk_path }}
             ${{ steps.apk.outputs.sha_path }}
@@ -222,6 +233,5 @@ jobs:
         if: always()
         run: |
           rm -f "${RUNNER_TEMP}/release.keystore" \
-                "${RUNNER_TEMP}/ci-verify.keystore" \
                 release.keystore \
                 keystore.properties

@@ -23,6 +23,9 @@ val configuredReleaseStorePath = providers.environmentVariable("SOUNDBOX_STORE_F
     ?: keystoreProperties.getProperty("storeFile")?.trim()?.takeIf { it.isNotBlank() }
 val configuredReleaseStoreFile = configuredReleaseStorePath?.let { rootProject.file(it) }
 val hasReleaseKeystore = configuredReleaseStoreFile != null && configuredReleaseStoreFile.isFile
+val requireReleaseSigning =
+    providers.environmentVariable("SOUNDBOX_REQUIRE_RELEASE_SIGNING").orNull.equals("true", ignoreCase = true) ||
+        providers.gradleProperty("requireReleaseSigning").orNull.equals("true", ignoreCase = true)
 
 // Public, release-only update repository. Configure in gradle.properties (never a token):
 //   soundbox.update.githubOwner=<owner>
@@ -42,8 +45,8 @@ android {
         applicationId = "com.soundbox.india"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.0.0"
+        versionCode = 4
+        versionName = "1.0.1"
 
         buildConfigField("String", "UPDATE_GITHUB_OWNER", "\"${updateRepoProperty("soundbox.update.githubOwner", "shiv-dev786")}\"")
         buildConfigField("String", "UPDATE_GITHUB_REPO", "\"${updateRepoProperty("soundbox.update.githubRepo", "sound-box-india")}\"")
@@ -132,6 +135,34 @@ kotlin {
 ksp {
     // Checked-in schema history makes every future Room migration reviewable.
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+gradle.taskGraph.whenReady {
+    val buildingRelease = allTasks.any { task ->
+        task.project == project && (
+            task.name.equals("assembleRelease", ignoreCase = true) ||
+                task.name.equals("bundleRelease", ignoreCase = true) ||
+                task.name.equals("packageRelease", ignoreCase = true)
+            )
+    }
+    if (buildingRelease && requireReleaseSigning) {
+        if (!hasReleaseKeystore) {
+            throw GradleException(
+                "Release signing is required (SOUNDBOX_REQUIRE_RELEASE_SIGNING=true), but no valid keystore was found at SOUNDBOX_STORE_FILE. " +
+                    "Refusing to fall back to a debug or mismatched keystore."
+            )
+        }
+        val missingEnv = listOf(
+            "SOUNDBOX_STORE_PASSWORD",
+            "SOUNDBOX_KEY_ALIAS",
+            "SOUNDBOX_KEY_PASSWORD"
+        ).filter { System.getenv(it).isNullOrBlank() }
+        if (missingEnv.isNotEmpty()) {
+            throw GradleException(
+                "Release signing is required, but missing environment variable(s): ${missingEnv.joinToString(", ")}"
+            )
+        }
+    }
 }
 
 dependencies {
