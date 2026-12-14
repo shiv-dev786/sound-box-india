@@ -1,76 +1,18 @@
-# ==============================================================================
-# Sound Box India (com.soundbox.india) — Aggressive R8 Obfuscation & Stability
-# ==============================================================================
+# Standard, clean R8 rules for Sound Box India (com.soundbox.india).
+# Keeps readable package names and stack trace metadata without aggressive scrambling.
+-keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod,Exceptions
+-keepparameternames
+-keepnames class com.soundbox.india.** { *; }
 
-# 1. Aggressive scrambling, package flattening, and metadata stripping
--repackageclasses 'o'
--allowaccessmodification
--overloadaggressively
--renamesourcefileattribute SourceFile
--optimizationpasses 5
+# Android entry points (Application, Activities, Services, BroadcastReceivers)
+-keep public class com.soundbox.india.SoundboxApp { *; }
+-keep public class com.soundbox.india.MainActivity { *; }
+-keep public class com.soundbox.india.PaymentPopupActivity { *; }
+-keep public class com.soundbox.india.detection.PaymentNotificationListener { *; }
+-keep public class com.soundbox.india.detection.PaymentMonitorService { *; }
+-keep public class com.soundbox.india.detection.BootReceiver { *; }
 
-# Keep only runtime-essential attributes (strip LocalVariableTable / parameter names / filenames)
--keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,Exceptions
-
-# 2. Strip all Android Log & AppLog diagnostic calls from release bytecode
--assumenosideeffects class android.util.Log {
-    public static boolean isLoggable(java.lang.String, int);
-    public static int v(...);
-    public static int d(...);
-    public static int i(...);
-    public static int w(...);
-    public static int e(...);
-    public static int wtf(...);
-    public static java.lang.String getStackTraceString(...);
-}
-
--assumenosideeffects class com.soundbox.india.core.common.AppLog {
-    public static void warn(...);
-}
-
-# 3. Manifest-declared Android entry points (keep exact component names & constructors only;
-#    internal fields and helper methods remain eligible for R8 optimization/obfuscation)
--keep public class com.soundbox.india.SoundboxApp {
-    public <init>();
-}
--keep public class com.soundbox.india.MainActivity {
-    public <init>();
-}
--keep public class com.soundbox.india.PaymentPopupActivity {
-    public <init>();
-}
--keep public class com.soundbox.india.detection.PaymentNotificationListener {
-    public <init>();
-}
--keep public class com.soundbox.india.detection.PaymentMonitorService {
-    public <init>();
-}
--keep public class com.soundbox.india.detection.BootReceiver {
-    public <init>();
-}
-
-# 4. Persisted enums read via Enum.valueOf(String) in Room / DataStore
--keep enum com.soundbox.india.core.model.ThemeMode { *; }
--keep enum com.soundbox.india.core.model.TransactionSource { *; }
--keepclassmembers enum * {
-    public static **[] values();
-    public static ** valueOf(java.lang.String);
-}
-
-# 5. Room database reflective implementation lookup (Class.forName("<db>_Impl"))
--keep class com.soundbox.india.data.db.SoundboxDatabase { *; }
--keep class com.soundbox.india.data.db.SoundboxDatabase_Impl {
-    public <init>();
-}
--keep class * extends androidx.room.RoomDatabase {
-    <init>();
-}
--keep class * extends androidx.room.RoomDatabase_Impl {
-    public <init>();
-}
--dontwarn androidx.room.paging.**
-
-# 6. ViewModel & AndroidViewModel standard constructors
+# ViewModel & AndroidViewModel constructors
 -keepclassmembers class * extends androidx.lifecycle.AndroidViewModel {
     public <init>(android.app.Application);
 }
@@ -79,7 +21,21 @@
     public <init>(androidx.lifecycle.SavedStateHandle);
 }
 
-# 7. Platform & library runtime targets (Android Keystore, BiometricPrompt, TTS, PDF, ZXing, DataStore)
+# Room database & generated _Impl classes
+-keep class com.soundbox.india.data.db.** { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep class * extends androidx.room.RoomDatabase_Impl { *; }
+-dontwarn androidx.room.paging.**
+
+# Persisted enums (Enum.valueOf)
+-keep enum com.soundbox.india.core.model.ThemeMode { *; }
+-keep enum com.soundbox.india.core.model.TransactionSource { *; }
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+# Android Keystore, Biometric, DataStore, TTS, PDF & QR (ZXing)
 -dontwarn javax.crypto.**
 -dontwarn android.security.keystore.**
 -dontwarn androidx.datastore.**
