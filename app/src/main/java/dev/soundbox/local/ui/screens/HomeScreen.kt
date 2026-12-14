@@ -1,13 +1,10 @@
 package dev.soundbox.local.ui.screens
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,385 +16,1244 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.soundbox.local.R
 import dev.soundbox.local.core.common.Formatters
 import dev.soundbox.local.core.model.AppSettings
+import dev.soundbox.local.core.model.Language
 import dev.soundbox.local.core.model.Transaction
 import dev.soundbox.local.domain.Analytics
+import dev.soundbox.local.tts.MerchantAnnouncementComposer
+import dev.soundbox.local.ui.components.EditShopProfileDialog
 import dev.soundbox.local.ui.components.GlassCard
-import dev.soundbox.local.ui.components.NeonIconBadge
-import dev.soundbox.local.ui.components.SectionLabel
-import dev.soundbox.local.ui.components.StatusPill
-import dev.soundbox.local.ui.components.TransactionRow
-import dev.soundbox.local.ui.theme.ElectricBlue
-import dev.soundbox.local.ui.theme.ErrorPink
-import dev.soundbox.local.ui.theme.NeonCyan
-import dev.soundbox.local.ui.theme.NeonPurple
-import dev.soundbox.local.ui.theme.SuccessMint
-import dev.soundbox.local.ui.theme.TextPrimary
-import dev.soundbox.local.ui.theme.TextSecondary
-import dev.soundbox.local.ui.theme.WarningAmber
+import dev.soundbox.local.ui.components.MyQrCodeDialog
+import dev.soundbox.local.ui.components.NeonButton
+import dev.soundbox.local.ui.components.NeonOutlineButton
+import dev.soundbox.local.ui.components.NeonSlider
+import dev.soundbox.local.ui.components.StatusDot
+import dev.soundbox.local.ui.components.TricolorAccentBar
+import dev.soundbox.local.ui.theme.CardBorder
+import dev.soundbox.local.ui.theme.CardWhite
+import dev.soundbox.local.ui.theme.EmeraldBorder
+import dev.soundbox.local.ui.theme.EmeraldBright
+import dev.soundbox.local.ui.theme.EmeraldGreen
+import dev.soundbox.local.ui.theme.EmeraldSoft
+import dev.soundbox.local.ui.theme.NavyDeep
+import dev.soundbox.local.ui.theme.NavyMid
+import dev.soundbox.local.ui.theme.OffWhiteBg
+import dev.soundbox.local.ui.theme.RoyalBlue
+import dev.soundbox.local.ui.theme.SaffronOrange
+import dev.soundbox.local.ui.theme.SaffronSoft
+import dev.soundbox.local.ui.theme.SlatePrimary
+import dev.soundbox.local.ui.theme.SlateSecondary
+import dev.soundbox.local.ui.theme.SurfaceMuted
+import java.math.BigDecimal
+import kotlin.math.roundToInt
+
+private const val HOME_TEST_DEBOUNCE_MS = 1_000L
 
 @Composable
 fun HomeScreen(
     settings: AppSettings,
     transactions: List<Transaction>,
     listenerEnabled: Boolean,
-    lastEvent: String?,
-    onOpenSettings: () -> Unit,
+    audioOutput: String,
     onOpenHistory: () -> Unit,
     onOpenAlerts: () -> Unit,
-    onOpenVoice: () -> Unit,
-    onOpenApps: () -> Unit,
-    onOpenUpdate: () -> Unit,
     onTestSound: () -> Unit,
     onEnableMonitoring: () -> Unit,
-    onReplay: (Transaction) -> Unit
+    onReplay: (Transaction) -> Unit,
+    onVolumeChange: (Int) -> Unit,
+    onLanguageSelect: (Language) -> Unit,
+    onSaveShopProfile: (shopName: String, location: String) -> Unit,
+    onSaveUpiId: (String) -> Unit,
+    onDownloadHighResQr: (upiId: String, shopName: String) -> Unit,
+    onShareQr: (upiId: String, shopName: String) -> Unit,
+    onDownloadTodayPdf: (List<Transaction>) -> Unit
 ) {
-    val today = remember(transactions) {
+    val todayTransactions = remember(transactions) {
         val now = System.currentTimeMillis()
         Analytics.inRange(transactions, Formatters.startOfDay(now), Formatters.endOfDay(now))
     }
-    val summary = remember(today) { Analytics.summary(today) }
-    val week = remember(transactions) { Analytics.dailyTotals(transactions, 7) }
-    val recent = remember(transactions) { transactions.take(5) }
+    val summary = remember(todayTransactions) { Analytics.summary(todayTransactions) }
+    val hourlyTrend = remember(todayTransactions) { Analytics.hourlyTrendToday(todayTransactions) }
+    val trendPercent = remember(transactions) { Analytics.todayVsYesterdayPercent(transactions) }
+    val lastPayment = remember(transactions) { transactions.firstOrNull() }
+
+    val activeShopName = settings.shopName.ifBlank { settings.profileName }
+    val shopInitials = remember(activeShopName) { computeInitials(activeShopName) }
+
+    var showEditShop by remember { mutableStateOf(false) }
+    var showQrModal by remember { mutableStateOf(false) }
+    var lastTestClickMs by remember { mutableLongStateOf(0L) }
+    val debouncedTestSound: () -> Unit = {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastTestClickMs >= HOME_TEST_DEBOUNCE_MS) {
+            lastTestClickMs = now
+            onTestSound()
+        }
+    }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 30.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .background(OffWhiteBg),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_brand_logo),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "SOUND BOX INDIA",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = NeonCyan
-                            )
-                            Text(
-                                text = settings.profileName.ifBlank { "Namaste" },
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary
-                            )
-                        }
-                    }
-                }
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(alpha = 0.05f))
-                ) {
-                    Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = NeonCyan)
-                }
-            }
-        }
-
-        item {
-            HeroCard(
-                total = Formatters.money(summary.total),
-                count = summary.count,
-                largest = Formatters.money(summary.largest),
-                listening = listenerEnabled,
-                week = week.map { it.total.toFloat() },
-                onTestSound = onTestSound
+        // 1. Deep Navy Top Header + Bilingual Shop Greeting
+        item(key = "home_top_header") {
+            HomeTopHeader(
+                shopName = activeShopName,
+                shopLocation = settings.shopLocation,
+                initials = shopInitials,
+                listenerEnabled = listenerEnabled,
+                onBellClick = onOpenAlerts,
+                onEditShopClick = { showEditShop = true }
             )
         }
 
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                QuickTile("Voice", Icons.Filled.PlayArrow, NeonPurple, Modifier.weight(1f), onOpenVoice)
-                QuickTile("Apps", Icons.Filled.List, ElectricBlue, Modifier.weight(1f), onOpenApps)
-                QuickTile("Alerts", Icons.Filled.Notifications, NeonCyan, Modifier.weight(1f), onOpenAlerts)
-                QuickTile("Update", Icons.Filled.Refresh, WarningAmber, Modifier.weight(1f), onOpenUpdate)
-            }
+        // 2. Hero Collection Card (Blue-to-Emerald Gradient)
+        item(key = "home_hero_card") {
+            HeroCollectionCard(
+                totalText = Formatters.money(summary.total),
+                paymentCount = summary.count,
+                averageText = Formatters.money(summary.average),
+                trendPercent = trendPercent,
+                hourlyTrend = hourlyTrend,
+                isLive = listenerEnabled && settings.alertsEnabled,
+                onLiveClick = onEnableMonitoring,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
         }
 
-        if (!listenerEnabled) {
-            item {
-                GlassCard(glow = ErrorPink) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Warning, contentDescription = null, tint = ErrorPink)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "Payment alerts need permission",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = "Grant notification access to hear payments.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
-                        }
-                        TextButton(onClick = onEnableMonitoring) {
-                            Text("Enable", color = NeonCyan)
-                        }
-                    }
-                }
-            }
+        // 3. Last Payment Received Card
+        item(key = "home_last_payment_card") {
+            LastPaymentCard(
+                lastPayment = lastPayment,
+                settings = settings,
+                onViewAll = onOpenHistory,
+                onReplay = { tx -> onReplay(tx) },
+                onPlaySample = debouncedTestSound,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
         }
 
-        if (!lastEvent.isNullOrBlank()) {
-            item {
-                GlassCard(glow = ElectricBlue, contentPadding = 14.dp) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        NeonIconBadge(Icons.Filled.Notifications, tint = NeonCyan, size = 36.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = lastEvent,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextPrimary
-                        )
-                    }
-                }
-            }
+        // 4. Sound Box Status & Controls Card
+        item(key = "home_soundbox_status_card") {
+            SoundBoxStatusCard(
+                settings = settings,
+                listenerEnabled = listenerEnabled,
+                audioOutput = audioOutput,
+                onVolumeChange = onVolumeChange,
+                onLanguageSelect = onLanguageSelect,
+                onTestSound = debouncedTestSound,
+                onOpenSoundSettings = onOpenAlerts,
+                onEnableMonitoring = onEnableMonitoring,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
         }
 
-        item {
+        // 5. Quick Action Footer Row (Today's Report PDF + My QR Code)
+        item(key = "home_quick_actions_row") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                SectionLabel("Recent payments")
-                TextButton(onClick = onOpenHistory) { Text("View all", color = NeonCyan) }
+                QuickFooterCard(
+                    title = "Today's Report",
+                    subtitle = "Download PDF",
+                    icon = Icons.Filled.PictureAsPdf,
+                    iconTint = RoyalBlue,
+                    badgeBg = Color(0xFFEFF6FF),
+                    onClick = { onDownloadTodayPdf(todayTransactions) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("today_report_pdf_card")
+                )
+                QuickFooterCard(
+                    title = "My QR Code",
+                    subtitle = "Show to Customers",
+                    icon = Icons.Filled.QrCode2,
+                    iconTint = EmeraldGreen,
+                    badgeBg = EmeraldSoft,
+                    onClick = { showQrModal = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("my_qr_code_card")
+                )
             }
         }
+    }
 
-        if (recent.isEmpty()) {
-            item {
-                GlassCard {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+    if (showEditShop) {
+        EditShopProfileDialog(
+            initialShopName = activeShopName,
+            initialLocation = settings.shopLocation,
+            onDismiss = { showEditShop = false },
+            onSave = onSaveShopProfile
+        )
+    }
+
+    if (showQrModal) {
+        MyQrCodeDialog(
+            shopName = activeShopName,
+            upiId = settings.upiId,
+            onSaveUpiId = onSaveUpiId,
+            onDownloadHighResQr = onDownloadHighResQr,
+            onShareQr = onShareQr,
+            onDismiss = { showQrModal = false }
+        )
+    }
+}
+
+@Composable
+private fun HomeTopHeader(
+    shopName: String,
+    shopLocation: String,
+    initials: String,
+    listenerEnabled: Boolean,
+    onBellClick: () -> Unit,
+    onEditShopClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+            .background(
+                Brush.verticalGradient(listOf(NavyDeep, NavyMid))
+            )
+            .statusBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(11.dp),
+                    color = NavyDeep,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_brand_logo),
+                        contentDescription = "Sound Box India icon",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = "Sound Box India",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    TricolorAccentBar()
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "भारत का अपना पेमेंट साउंड बॉक्स",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.78f)
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    IconButton(
+                        onClick = onBellClick,
+                        modifier = Modifier.testTag("home_notifications_button")
                     ) {
-                        NeonIconBadge(Icons.Filled.Notifications, size = 48.dp)
-                        Text(
-                            text = "No payments recorded yet",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary
+                        Icon(
+                            imageVector = Icons.Filled.Notifications,
+                            contentDescription = "Alert settings",
+                            tint = Color.White
                         )
-                        Text(
-                            text = "When a UPI payment notification arrives, the amount is announced and saved here.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        dev.soundbox.local.ui.components.NeonOutlineButton(
-                            text = "Hear a sample",
-                            onClick = onTestSound
+                    }
+                    if (!listenerEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 10.dp, end = 10.dp)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(SaffronOrange)
                         )
                     }
                 }
-            }
-        } else {
-            item {
-                GlassCard(contentPadding = 12.dp) {
-                    recent.forEach { transaction ->
-                        TransactionRow(
-                            transaction = transaction,
-                            onReplay = { onReplay(transaction) }
+                Spacer(Modifier.width(4.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onEditShopClick)
+                        .testTag("shop_initials_badge")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = initials,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
                         )
                     }
                 }
             }
         }
 
-        item {
-            Text(
-                text = "All data stays on this device. No sign-in, no cloud, no analytics.",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                modifier = Modifier.fillMaxWidth()
+        Spacer(Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.White.copy(alpha = 0.08f))
+                .clickable(onClick = onEditShopClick)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("shop_greeting_row"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = if (shopName.isNotBlank()) "नमस्ते, $shopName" else "नमस्ते, सेटअप पूरा करें",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = shopLocation.ifBlank { "Tap to set shop name & location" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Filled.Edit,
+                contentDescription = "Edit shop details",
+                tint = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.size(16.dp)
             )
         }
     }
 }
 
 @Composable
-private fun HeroCard(
-    total: String,
-    count: Int,
-    largest: String,
-    listening: Boolean,
-    week: List<Float>,
-    onTestSound: () -> Unit
+private fun HeroCollectionCard(
+    totalText: String,
+    paymentCount: Int,
+    averageText: String,
+    trendPercent: Int?,
+    hourlyTrend: List<Float>,
+    isLive: Boolean,
+    onLiveClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "hero")
-    val shimmer by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2_400, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "shimmer"
-    )
-    GlassCard(glow = NeonCyan, contentPadding = 20.dp) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        shadowElevation = 4.dp,
+        color = Color.Transparent
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(RoyalBlue, Color(0xFF116178), EmeraldGreen),
+                        start = Offset.Zero,
+                        end = Offset(900f, 550f)
+                    )
+                )
+                .padding(16.dp)
+        ) {
+            // Top Row: Calendar + Bilingual Title + LIVE Pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.CalendarToday,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = "Today's Collection / आज का कलेक्शन",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.92f)
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (isLive) Color(0xFF16A34A).copy(alpha = 0.28f) else SaffronOrange.copy(alpha = 0.35f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isLive) Color(0xFF4ADE80).copy(alpha = 0.7f) else Color.White.copy(alpha = 0.4f)
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onLiveClick)
+                        .testTag("hero_live_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusDot(
+                            active = isLive,
+                            activeColor = Color(0xFF4ADE80),
+                            inactiveColor = SaffronOrange
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (isLive) "LIVE" else "ENABLE",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // Center Split: Left Amount & Count + Right Smooth Area Chart
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1.15f)) {
+                    Text(
+                        text = totalText,
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Received in $paymentCount payment${if (paymentCount == 1) "" else "s"} today",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.White.copy(alpha = 0.16f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.TrendingUp,
+                                contentDescription = null,
+                                tint = Color(0xFF86EFAC),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = when {
+                                    trendPercent == null && paymentCount == 0 -> "Ready for payments"
+                                    trendPercent == null -> "Active today"
+                                    trendPercent >= 0 -> "+$trendPercent% vs yesterday"
+                                    else -> "$trendPercent% vs yesterday"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.width(10.dp))
+
+                HourlyTrendChart(
+                    values = hourlyTrend,
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .height(86.dp)
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
+            Spacer(Modifier.height(10.dp))
+
+            // Bottom 3-Column Metrics Strip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HeroMetricCell(label = "UPI Received", value = totalText, modifier = Modifier.weight(1f))
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(28.dp)
+                        .background(Color.White.copy(alpha = 0.2f))
+                )
+                HeroMetricCell(label = "Total Payments", value = "$paymentCount", modifier = Modifier.weight(1f))
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(28.dp)
+                        .background(Color.White.copy(alpha = 0.2f))
+                )
+                HeroMetricCell(label = "Avg. Payment", value = averageText, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroMetricCell(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.padding(horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.75f),
+            maxLines = 1
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun HourlyTrendChart(
+    values: List<Float>,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            if (size.width <= 0f || size.height <= 0f || values.size < 2) return@Canvas
+            val maxVal = (values.maxOrNull() ?: 0f).coerceAtLeast(1f)
+            val hasData = values.any { it > 0f }
+            val stepX = size.width / (values.size - 1)
+            val topPad = 8.dp.toPx()
+            val bottomPad = 6.dp.toPx()
+            val usableH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+
+            val points = values.mapIndexed { idx, v ->
+                val ratio = if (hasData) (v / maxVal).coerceIn(0f, 1f) else 0.08f
+                Offset(
+                    x = idx * stepX,
+                    y = size.height - bottomPad - (ratio * usableH)
+                )
+            }
+
+            val linePath = Path().apply {
+                moveTo(points.first().x, points.first().y)
+                for (i in 0 until points.lastIndex) {
+                    val p0 = points[i]
+                    val p1 = points[i + 1]
+                    val cx = (p0.x + p1.x) / 2f
+                    cubicTo(cx, p0.y, cx, p1.y, p1.x, p1.y)
+                }
+            }
+
+            val fillPath = Path().apply {
+                addPath(linePath)
+                lineTo(points.last().x, size.height)
+                lineTo(points.first().x, size.height)
+                close()
+            }
+
+            drawPath(
+                path = fillPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF4ADE80).copy(alpha = 0.42f),
+                        Color(0xFF4ADE80).copy(alpha = 0.02f)
+                    )
+                )
+            )
+            drawPath(
+                path = linePath,
+                color = Color(0xFF86EFAC),
+                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+            )
+
+            // Subtle endpoint dot
+            val lastPt = points.last()
+            drawCircle(color = Color.White, radius = 3.5.dp.toPx(), center = lastPt)
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            listOf("9 AM", "1 PM", "9 PM").forEach { label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = Color.White.copy(alpha = 0.72f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LastPaymentCard(
+    lastPayment: Transaction?,
+    settings: AppSettings,
+    onViewAll: () -> Unit,
+    onReplay: (Transaction) -> Unit,
+    onPlaySample: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    GlassCard(modifier = modifier, contentPadding = 16.dp) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "RECEIVED TODAY",
-                style = MaterialTheme.typography.labelMedium,
-                color = TextSecondary
-            )
-            StatusPill(text = if (listening) "Listening" else "Alerts off", active = listening)
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = total,
-            style = MaterialTheme.typography.displaySmall,
-            fontWeight = FontWeight.Bold,
-            color = TextPrimary
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "$count payment${if (count == 1) "" else "s"} · largest $largest",
-            style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary
-        )
-        Spacer(Modifier.height(18.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.Bottom
-        ) {
-            val max = (week.maxOrNull() ?: 0f).coerceAtLeast(1f)
-            week.forEach { value ->
-                val fraction = (value / max).coerceIn(0f, 1f)
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .height((8 + 40 * fraction).dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    NeonCyan.copy(alpha = 0.55f + 0.35f * shimmer),
-                                    NeonPurple.copy(alpha = 0.55f)
-                                )
-                            )
-                        )
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(SaffronOrange)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Last Payment Received / अंतिम भुगतान",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = SlatePrimary
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onViewAll)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .testTag("view_all_history_button"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "View All",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = RoyalBlue,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = RoyalBlue,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
-        Spacer(Modifier.height(16.dp))
-        dev.soundbox.local.ui.components.NeonOutlineButton(
-            text = "Test announcement",
-            onClick = onTestSound,
-            icon = Icons.Filled.PlayArrow
-        )
+
+        Spacer(Modifier.height(14.dp))
+
+        if (lastPayment != null) {
+            val spokenText = remember(lastPayment, settings) {
+                MerchantAnnouncementComposer.composeFromSettings(
+                    amount = lastPayment.amount,
+                    settings = settings,
+                    appName = lastPayment.upiApp,
+                    payerName = lastPayment.payerName,
+                    timestampMs = lastPayment.timestamp
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(EmeraldSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "₹",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = EmeraldGreen
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "${Formatters.money(lastPayment.amount)} received",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = SlatePrimary
+                    )
+                    Text(
+                        text = "${Formatters.money(lastPayment.amount)} प्राप्त हुए",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EmeraldGreen,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "${lastPayment.payerName.ifBlank { "UPI Customer" }} • ${Formatters.time(lastPayment.timestamp)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = EmeraldSoft
+                        ) {
+                            Text(
+                                text = lastPayment.upiApp.ifBlank { "UPI" },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = EmeraldGreen,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = { onReplay(lastPayment) },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(EmeraldSoft)
+                        .testTag("last_payment_speaker_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = "Replay payment announcement",
+                        tint = EmeraldGreen
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // Light Green Spoken Announcement Pill
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = EmeraldSoft,
+                border = BorderStroke(1.dp, EmeraldBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "\"$spokenText\"",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = EmeraldGreen,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = EmeraldGreen,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onReplay(lastPayment) }
+                            .testTag("play_last_sound_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Play Sound",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Spacer(Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            // Zero-Data Fresh Install Empty State
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(EmeraldSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = null,
+                        tint = EmeraldGreen,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "No payments received yet",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SlatePrimary
+                    )
+                    Text(
+                        text = "Incoming UPI notifications will announce and appear here automatically.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateSecondary
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = EmeraldSoft,
+                border = BorderStroke(1.dp, EmeraldBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val previewText = remember(settings) {
+                        MerchantAnnouncementComposer.composeFromSettings(
+                            amount = BigDecimal("500"),
+                            settings = settings,
+                            appName = "PhonePe"
+                        )
+                    }
+                    Text(
+                        text = "\"$previewText\"",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = EmeraldGreen,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = EmeraldGreen,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onPlaySample)
+                            .testTag("play_sample_sound_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Play Sound",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Spacer(Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun QuickTile(
-    label: String,
-    icon: ImageVector,
-    tint: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
+private fun SoundBoxStatusCard(
+    settings: AppSettings,
+    listenerEnabled: Boolean,
+    audioOutput: String,
+    onVolumeChange: (Int) -> Unit,
+    onLanguageSelect: (Language) -> Unit,
+    onTestSound: () -> Unit,
+    onOpenSoundSettings: () -> Unit,
+    onEnableMonitoring: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    GlassCard(
-        modifier = modifier,
-        glow = tint,
-        onClick = onClick,
-        contentPadding = 12.dp
-    ) {
-        Column(
+    val active = listenerEnabled && settings.alertsEnabled && !settings.muted
+    var langMenuExpanded by remember { mutableStateOf(false) }
+    var volumeDraft by remember { mutableFloatStateOf(settings.announcementVolume.toFloat()) }
+    LaunchedEffect(settings.announcementVolume) {
+        volumeDraft = settings.announcementVolume.toFloat()
+    }
+
+    GlassCard(modifier = modifier, contentPadding = 16.dp) {
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            NeonIconBadge(icon = icon, tint = tint, size = 38.dp)
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-                color = TextPrimary
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Sound Box Status",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = SlatePrimary
+                )
+                Text(
+                    text = "साउंड बॉक्स स्थिति",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateSecondary
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (active) EmeraldSoft else SaffronSoft,
+                border = BorderStroke(1.dp, if (active) EmeraldBorder else SaffronOrange.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = if (listenerEnabled) onOpenSoundSettings else onEnableMonitoring)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusDot(active = active, activeColor = EmeraldBright, inactiveColor = SaffronOrange)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = when {
+                            active -> "Active • चालू है"
+                            !listenerEnabled -> "Enable Access"
+                            else -> "Muted • बंद है"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (active) EmeraldGreen else SaffronOrange
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = NavyDeep,
+                border = BorderStroke(1.dp, CardBorder),
+                modifier = Modifier.size(96.dp)
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_brand_logo),
+                    contentDescription = "Sound Box India icon",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            Spacer(Modifier.width(14.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Audio Output",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateSecondary
+                    )
+                    Text(
+                        text = audioOutput,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SlatePrimary
+                    )
+                }
+
+                Spacer(Modifier.height(6.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Volume",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateSecondary
+                    )
+                    Text(
+                        text = "${volumeDraft.roundToInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = SaffronOrange
+                    )
+                }
+                NeonSlider(
+                    value = volumeDraft,
+                    onValueChange = { volumeDraft = it },
+                    onValueChangeFinished = { onVolumeChange(volumeDraft.roundToInt()) },
+                    range = 0f..100f,
+                    activeColor = SaffronOrange,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(28.dp)
+                        .testTag("home_volume_slider")
+                )
+
+                Spacer(Modifier.height(6.dp))
+
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = SurfaceMuted,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { langMenuExpanded = true }
+                            .testTag("home_language_selector")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Filled.Language,
+                                    contentDescription = null,
+                                    tint = RoyalBlue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "${settings.language.displayName} (${settings.language.nativeName})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SlatePrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Select sound language",
+                                tint = SlateSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = langMenuExpanded,
+                        onDismissRequest = { langMenuExpanded = false },
+                        containerColor = CardWhite
+                    ) {
+                        listOf(Language.HINDI, Language.ENGLISH, Language.HINGLISH).forEach { lang ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "${lang.displayName} (${lang.nativeName})",
+                                        fontWeight = if (lang == settings.language) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (lang == settings.language) RoyalBlue else SlatePrimary
+                                    )
+                                },
+                                onClick = {
+                                    onLanguageSelect(lang)
+                                    langMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            NeonButton(
+                text = "Test Sound • टेस्ट",
+                onClick = onTestSound,
+                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                containerColor = NavyDeep,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("home_test_sound_button")
+            )
+            NeonOutlineButton(
+                text = "Sound Settings",
+                onClick = onOpenSoundSettings,
+                icon = Icons.Filled.Settings,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("home_sound_settings_button")
             )
         }
     }
 }
 
-/** Compact status line reused by the privacy dashboard. */
 @Composable
-fun SecurityStatusRow(
+private fun QuickFooterCard(
     title: String,
-    detail: String,
-    ok: Boolean,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    badgeBg: Color,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
+    GlassCard(
+        modifier = modifier,
+        onClick = onClick,
+        contentPadding = 14.dp
     ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(RoundedCornerShape(50))
-                .background(if (ok) SuccessMint else WarningAmber)
-        )
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(21.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = SlatePrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
+    }
+}
+
+private fun computeInitials(name: String): String {
+    val parts = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    return when {
+        parts.isEmpty() -> "SB"
+        parts.size == 1 -> parts[0].take(2).uppercase()
+        else -> (parts[0].take(1) + parts[1].take(1)).uppercase()
     }
 }

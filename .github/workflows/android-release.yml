@@ -1,0 +1,134 @@
+name: Android Release APK Build & Publish
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to publish (e.g., v1.0.0)"
+        required: false
+        default: "v1.0.0"
+      publish_release:
+        description: "Create or update a GitHub Release with the built APK"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Sound Box India APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+          cache: "gradle"
+
+      - name: Configure APK signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SOUNDBOX_STORE_PASSWORD: ${{ secrets.SOUNDBOX_STORE_PASSWORD }}
+          SOUNDBOX_KEY_ALIAS: ${{ secrets.SOUNDBOX_KEY_ALIAS }}
+          SOUNDBOX_KEY_PASSWORD: ${{ secrets.SOUNDBOX_KEY_PASSWORD }}
+        run: |
+          set -e
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$SOUNDBOX_KEY_ALIAS" ]; then
+            echo "Using release signing keystore from GitHub Secrets"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > release.keystore
+            cat <<EOF > keystore.properties
+          storeFile=release.keystore
+          storePassword=${SOUNDBOX_STORE_PASSWORD}
+          keyAlias=${SOUNDBOX_KEY_ALIAS}
+          keyPassword=${SOUNDBOX_KEY_PASSWORD}
+          storeType=PKCS12
+          EOF
+          elif [ -f debug.keystore.base64 ]; then
+            echo "Release keystore secrets not configured; signing release APK with repository keystore"
+            base64 --decode debug.keystore.base64 > debug.keystore
+            cat <<EOF > keystore.properties
+          storeFile=debug.keystore
+          storePassword=android
+          keyAlias=androiddebugkey
+          keyPassword=android
+          storeType=JKS
+          EOF
+          fi
+
+      - name: Resolve version tag
+        id: meta
+        run: |
+          set -e
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.release_tag }}" ]; then
+            TAG="${{ github.event.inputs.release_tag }}"
+          else
+            VER_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
+            TAG="v${VER_NAME:-1.0.0}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=SoundBoxIndia-${TAG}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Clean caches and build Release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew clean assembleRelease --no-daemon
+
+      - name: Prepare release APK and SHA-256 checksum
+        run: |
+          set -e
+          mkdir -p dist
+          APK_SOURCE=$(find app/build/outputs/apk/release -maxdepth 2 -name "*.apk" | head -n 1)
+          if [ -z "$APK_SOURCE" ]; then
+            echo "Error: No release APK produced"
+            exit 1
+          fi
+          cp "$APK_SOURCE" "dist/${{ steps.meta.outputs.apk_name }}"
+          (cd dist && sha256sum "${{ steps.meta.outputs.apk_name }}" > "${{ steps.meta.outputs.apk_name }}.sha256")
+          ls -lh dist/
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoundBoxIndia-${{ steps.meta.outputs.tag }}
+          path: |
+            dist/${{ steps.meta.outputs.apk_name }}
+            dist/${{ steps.meta.outputs.apk_name }}.sha256
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Sound Box India ${{ steps.meta.outputs.tag }}
+          draft: false
+          prerelease: false
+          generate_release_notes: false
+          body: |
+            ### Sound Box India ${{ steps.meta.outputs.tag }}
+
+            - Instant UPI payment voice announcements in Hindi, English & Hinglish with 300% Loud Mode
+            - Customizable voice announcement order and custom shop greeting / thank-you phrase
+            - Universal NPCI-compliant UPI QR generator and printable high-resolution shop standee
+            - 100% offline local storage in `Documents/SoundBoxIndia/` with Android Keystore AES-256-GCM encryption
+            - Optional native phone screen lock (Fingerprint, Face Unlock, or Device PIN)
+            - Google Play Protect-safe permissions and updated Sound Box India app icon
+
+            **Download:** Tap **`${{ steps.meta.outputs.apk_name }}`** below to install on Android 8.0+.
+          files: |
+            dist/${{ steps.meta.outputs.apk_name }}
+            dist/${{ steps.meta.outputs.apk_name }}.sha256

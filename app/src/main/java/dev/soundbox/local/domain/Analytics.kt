@@ -113,4 +113,41 @@ object Analytics {
     private val FORMULA_PREFIXES = charArrayOf('=', '+', '-', '@', '\t', '\r')
 
     const val DAY_MS = 24 * 60 * 60 * 1000L
+
+    /**
+     * Hourly collection totals across today's business window (8 AM to 10 PM, 8 two-hour buckets)
+     * for the Home hero area chart. Returns all zeros on a fresh/zero-data install.
+     */
+    fun hourlyTrendToday(transactions: List<Transaction>, nowMs: Long = System.currentTimeMillis()): List<Float> {
+        val dayStart = Formatters.startOfDay(nowMs)
+        val dayEnd = Formatters.endOfDay(nowMs)
+        val todayItems = inRange(transactions, dayStart, dayEnd)
+        val buckets = FloatArray(8) // 8AM, 10AM, 12PM, 2PM, 4PM, 6PM, 8PM, 10PM
+        val zone = java.time.ZoneId.systemDefault()
+        todayItems.forEach { tx ->
+            val hour = java.time.Instant.ofEpochMilli(tx.timestamp).atZone(zone).hour
+            val index = ((hour - 8) / 2).coerceIn(0, buckets.lastIndex)
+            buckets[index] += tx.amount.toFloat()
+        }
+        return buckets.toList()
+    }
+
+    /**
+     * Percentage change of today's collection vs yesterday's collection.
+     * Returns null when yesterday had zero payments so we never invent a fake percentage.
+     */
+    fun todayVsYesterdayPercent(transactions: List<Transaction>, nowMs: Long = System.currentTimeMillis()): Int? {
+        val todayStart = Formatters.startOfDay(nowMs)
+        val todayEnd = Formatters.endOfDay(nowMs)
+        val yesterdayStart = todayStart - DAY_MS
+        val yesterdayEnd = todayStart - 1
+        val todayTotal = summary(inRange(transactions, todayStart, todayEnd)).total
+        val yesterdayTotal = summary(inRange(transactions, yesterdayStart, yesterdayEnd)).total
+        if (yesterdayTotal.signum() <= 0) return null
+        val diff = todayTotal - yesterdayTotal
+        return diff
+            .multiply(BigDecimal(100))
+            .divide(yesterdayTotal, 0, RoundingMode.HALF_UP)
+            .toInt()
+    }
 }

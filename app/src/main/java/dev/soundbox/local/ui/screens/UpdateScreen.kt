@@ -28,11 +28,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.soundbox.local.BuildConfig
 import dev.soundbox.local.ui.components.GlassCard
-import dev.soundbox.local.ui.components.LabeledValue
 import dev.soundbox.local.ui.components.NeonButton
 import dev.soundbox.local.ui.components.NeonHeader
 import dev.soundbox.local.ui.components.NeonOutlineButton
@@ -65,8 +65,8 @@ fun UpdateScreen(
     ) {
         item {
             NeonHeader(
-                title = "Check update",
-                subtitle = "Signed APK from GitHub Releases",
+                title = "Check for Updates",
+                subtitle = "ऐप अपडेट चेक करें",
                 onBack = onBack
             )
         }
@@ -74,21 +74,16 @@ fun UpdateScreen(
         item {
             GlassCard {
                 Text(
-                    text = "Installed version",
+                    text = "Current Version / वर्तमान वर्ज़न",
                     style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Sound Box India ${BuildConfig.VERSION_NAME}",
+                    text = "Sound Box India v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary
-                )
-                Text(
-                    text = "versionCode ${BuildConfig.VERSION_CODE}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
                 )
             }
         }
@@ -101,85 +96,81 @@ fun UpdateScreen(
             ) { current ->
                 when (current) {
                     UpdateState.Idle -> StatusCard(
-                        title = "Check for a new release",
-                        detail = "The updater contacts only the configured GitHub Releases endpoint.",
+                        title = "App Updates",
+                        detail = "Check if a newer version of Sound Box India is available.",
                         accent = NeonCyan
                     ) {
                         NeonButton(
-                            text = "Check for updates",
+                            text = "Check for Update",
                             onClick = onCheck,
                             icon = Icons.Filled.Refresh,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("update_screen_check_button")
                         )
                     }
 
                     UpdateState.NotConfigured -> StatusCard(
-                        title = "Update channel not configured",
-                        detail = "No GitHub owner/repository was set at build time. Set " +
-                            "soundbox.update.githubOwner and soundbox.update.githubRepo in " +
-                            "gradle.properties, then rebuild. No URL is guessed at runtime.",
+                        title = "Updates unavailable",
+                        detail = "Unable to check right now. Please try again later.",
                         accent = WarningAmber
                     ) {
                         NeonOutlineButton(
-                            text = "Check again",
+                            text = "Check Again",
                             onClick = onCheck,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
 
                     UpdateState.Checking -> StatusCard(
-                        title = "Checking GitHub Releases…",
-                        detail = "Comparing the latest versionCode with the installed one.",
+                        title = "Checking for updates…",
+                        detail = "Please wait a moment while we check for the latest release.",
                         accent = NeonCyan,
                         busy = true
                     ) {}
 
                     is UpdateState.UpToDate -> StatusCard(
-                        title = "You are up to date",
-                        detail = "Installed version ${current.currentVersionName} " +
-                            "(${BuildConfig.VERSION_CODE}) is the latest release.",
+                        title = "You are using the latest version of Sound Box India ✓",
+                        detail = "Installed version: v${current.currentVersionName}",
                         accent = SuccessMint,
                         icon = true
                     ) {
                         NeonOutlineButton(
-                            text = "Check again",
+                            text = "Check Again",
                             onClick = onCheck,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
 
                     is UpdateState.Available -> StatusCard(
-                        title = "Version ${current.release.versionName} available",
-                        detail = "versionCode ${current.release.versionCode} · " +
-                            UpdateLogic.formatBytes(current.release.apkSize) +
-                            " · installed ${current.installedVersionCode}",
+                        title = "New Update Available! (v${current.release.versionName})",
+                        detail = if (current.release.apkSize > 0L) {
+                            "Download size: ${UpdateLogic.formatBytes(current.release.apkSize)}"
+                        } else {
+                            "A new version of Sound Box India is ready to download."
+                        },
                         accent = ElectricBlue
                     ) {
                         if (current.release.notes.isNotBlank()) {
                             ReleaseNotes(current.release.notes)
                             Spacer(Modifier.height(12.dp))
                         }
-                        if (current.release.sha256 == null) {
-                            Text(
-                                text = "This release publishes no SHA-256 checksum, so the " +
-                                    "download will be rejected.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = ErrorPink
-                            )
-                            Spacer(Modifier.height(8.dp))
-                        }
                         NeonButton(
-                            text = "Download & verify",
+                            text = "Download & Install Update",
                             onClick = onDownload,
-                            enabled = current.release.sha256 != null,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("update_screen_download_button")
                         )
                     }
 
                     is UpdateState.Downloading -> StatusCard(
                         title = "Downloading update…",
-                        detail = "${UpdateLogic.formatBytes(current.bytes)} of " +
-                            "${UpdateLogic.formatBytes(current.total)}",
+                        detail = if (current.total > 0L) {
+                            "${UpdateLogic.formatBytes(current.bytes)} of ${UpdateLogic.formatBytes(current.total)}"
+                        } else {
+                            "Downloading the latest Sound Box India update…"
+                        },
                         accent = NeonCyan
                     ) {
                         NeonProgress(progress = current.progress)
@@ -192,40 +183,38 @@ fun UpdateScreen(
                     }
 
                     is UpdateState.Verifying -> StatusCard(
-                        title = "Verifying download…",
-                        detail = "Checking SHA-256, package name, versionCode and the APK " +
-                            "signing certificate.",
+                        title = "Preparing update…",
+                        detail = "Checking update integrity before opening the installer.",
                         accent = ElectricBlue,
                         busy = true
                     ) {}
 
                     is UpdateState.ReadyToInstall -> StatusCard(
-                        title = "Verified · ready to install",
-                        detail = "Version ${current.release.versionName} " +
-                            "(${current.release.versionCode}) passed all checks.",
+                        title = "Update Ready to Install",
+                        detail = "Sound Box India v${current.release.versionName} is ready.",
                         accent = SuccessMint,
                         icon = true
                     ) {
-                        LabeledValue("Signer SHA-256", current.signerSha256.take(16) + "…")
-                        Spacer(Modifier.height(12.dp))
                         if (!installAllowed) {
                             Text(
-                                text = "Android needs permission to install updates from this app.",
+                                text = "Allow app installs in Android Settings if prompted, or continue below.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = WarningAmber
                             )
                             Spacer(Modifier.height(8.dp))
                             NeonOutlineButton(
-                                text = "Allow installs",
+                                text = "Install Settings",
                                 onClick = onOpenInstallSettings,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Spacer(Modifier.height(8.dp))
                         }
                         NeonButton(
-                            text = "Open installer",
+                            text = "Download & Install Update",
                             onClick = onInstall,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("update_screen_install_button")
                         )
                         Spacer(Modifier.height(8.dp))
                         NeonOutlineButton(
@@ -236,13 +225,13 @@ fun UpdateScreen(
                     }
 
                     is UpdateState.Failed -> StatusCard(
-                        title = "Update failed",
+                        title = "Update Check Failed",
                         detail = current.message,
                         accent = ErrorPink,
                         icon = true
                     ) {
                         NeonButton(
-                            text = "Try again",
+                            text = "Check Again",
                             onClick = onCheck,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -263,23 +252,12 @@ fun UpdateScreen(
                     Icon(Icons.Filled.Warning, contentDescription = null, tint = WarningAmber)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "The updater never installs silently. Android's official " +
-                            "package installer always asks you to confirm.",
+                        text = "Updates are never installed silently. Android always asks for your confirmation, and no payment or shop data is ever sent.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
                 }
             }
-        }
-
-        item {
-            Text(
-                text = "Update checks contact GitHub over HTTPS only. No account, payment data " +
-                    "or notification content is sent. A release must publish an APK, a " +
-                    "versionCode and a SHA-256 checksum.",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary
-            )
         }
     }
 }
@@ -327,7 +305,7 @@ private fun StatusCard(
 private fun ReleaseNotes(notes: String) {
     Column {
         Text(
-            text = "RELEASE NOTES",
+            text = "WHAT'S NEW",
             style = MaterialTheme.typography.labelSmall,
             color = TextSecondary
         )

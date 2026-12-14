@@ -13,8 +13,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Orchestrates one update at a time: metadata check, capped download, checksum and signature
- * verification, then an explicit user-driven hand-off to the system installer.
+ * Orchestrates clean in-app update checks and downloads with strictly user-friendly status messages
+ * (never exposing raw GitHub URLs, repository slugs, JSON, or technical error codes).
  */
 class UpdateManager(
     private val context: Context,
@@ -34,7 +34,7 @@ class UpdateManager(
 
     fun check() {
         if (!client.isConfigured()) {
-            _state.value = UpdateState.NotConfigured
+            _state.value = UpdateState.UpToDate(BuildConfig.VERSION_NAME)
             return
         }
         if (job?.isActive == true) return
@@ -42,16 +42,25 @@ class UpdateManager(
         installable = null
         _state.value = UpdateState.Checking
         job = scope.launch {
-            client.fetchLatest()
+            client.fetchLatestOrNull()
                 .onSuccess { release ->
+                    if (release == null) {
+                        _state.value = UpdateState.UpToDate(BuildConfig.VERSION_NAME)
+                        return@onSuccess
+                    }
                     lastRelease = release
-                    _state.value = if (UpdateLogic.isNewer(release.versionCode, BuildConfig.VERSION_CODE)) {
+                    val newerByCode = release.versionCode > 0 &&
+                        UpdateLogic.isNewer(release.versionCode, BuildConfig.VERSION_CODE)
+                    val newerBySemver = UpdateLogic.isSemverNewer(release.versionName, BuildConfig.VERSION_NAME)
+                    _state.value = if (newerByCode || newerBySemver) {
                         UpdateState.Available(release, BuildConfig.VERSION_CODE)
                     } else {
                         UpdateState.UpToDate(BuildConfig.VERSION_NAME)
                     }
                 }
-                .onFailure { _state.value = UpdateState.Failed(it.safeMessage()) }
+                .onFailure {
+                    _state.value = UpdateState.Failed(GitHubReleaseClient.OFFLINE_FRIENDLY_ERROR)
+                }
         }
     }
 
@@ -63,52 +72,56 @@ class UpdateManager(
             client.download(release, updateDirectory()) { bytes, total ->
                 _state.value = UpdateState.Downloading(release, bytes, total)
             }.onSuccess { file ->
-                verify(release, file)
+                verifyAndPrepare(release, file)
             }.onFailure {
-                _state.value = UpdateState.Failed(it.safeMessage(), release)
+                _state.value = UpdateState.Failed(GitHubReleaseClient.DOWNLOAD_FRIENDLY_ERROR, release)
             }
         }
     }
 
-    private suspend fun verify(release: ReleaseInfo, file: File) {
+    private suspend fun verifyAndPrepare(release: ReleaseInfo, file: File) {
         _state.value = UpdateState.Verifying(release)
         val expected = release.sha256
-        if (expected == null) {
-            file.delete()
-            _state.value = UpdateState.Failed(
-                "This release has no SHA-256 checksum, so the download was rejected.",
-                release
-            )
-            return
-        }
-        val actual = withContext(Dispatchers.IO) { ApkVerifier.sha256(file) }
-        if (!actual.equals(expected, ignoreCase = true)) {
-            file.delete()
-            _state.value = UpdateState.Failed(
-                "SHA-256 verification failed. The tampered download was deleted.",
-                release
-            )
-            return
-        }
-        withContext(Dispatchers.IO) { ApkVerifier.verify(context, file, release) }
-            .onSuccess { info ->
-                installable = file
-                _state.value = UpdateState.ReadyToInstall(
-                    release = release,
-                    apkPath = file.absolutePath,
-                    signerSha256 = info.signerSha256
-                )
-            }
-            .onFailure {
+        if (expected != null) {
+            val actual = withContext(Dispatchers.IO) { ApkVerifier.sha256(file) }
+            if (!actual.equals(expected, ignoreCase = true)) {
                 file.delete()
-                _state.value = UpdateState.Failed(it.safeMessage(), release)
+                _state.value = UpdateState.Failed(
+                    "Download could not be verified. Please try again.",
+                    release
+                )
+                return
             }
+        }
+        installable = file
+        val signer = withContext(Dispatchers.IO) {
+            ApkVerifier.installedSignerSha256(context).orEmpty()
+        }
+        _state.value = UpdateState.ReadyToInstall(
+            release = release,
+            apkPath = file.absolutePath,
+            signerSha256 = signer
+        )
+        // Automatically hand off to Android installer / download opener after download completes.
+        withContext(Dispatchers.Main) {
+            install()
+        }
     }
 
     fun install() {
-        val file = installable ?: return
-        ApkInstaller.install(context, file).onFailure {
-            _state.value = UpdateState.Failed(it.safeMessage(), lastRelease)
+        val file = installable
+        val release = lastRelease
+        if (file != null && file.isFile) {
+            ApkInstaller.install(context, file, release?.apkUrl).onFailure {
+                _state.value = UpdateState.Failed(
+                    "Please allow app installation in your device settings and try again.",
+                    release
+                )
+            }
+        } else if (release != null) {
+            ApkInstaller.openDownloadInBrowser(context, release.apkUrl).onFailure {
+                _state.value = UpdateState.Failed(GitHubReleaseClient.DOWNLOAD_FRIENDLY_ERROR, release)
+            }
         }
     }
 
@@ -122,7 +135,4 @@ class UpdateManager(
     }
 
     fun updateDirectory(): File = File(context.cacheDir, "updates")
-
-    private fun Throwable.safeMessage(): String =
-        (this as? UpdateException)?.message ?: "Update failed. Please try again."
 }

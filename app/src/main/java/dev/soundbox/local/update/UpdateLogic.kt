@@ -20,8 +20,37 @@ object UpdateLogic {
     private val BODY_VERSION_CODE = Regex("""(?im)^\s*versionCode\s*[:=]\s*(\d{1,9})\s*$""")
     private val SHA256 = Regex("""^[a-fA-F0-9]{64}$""")
     private val SHA256_IN_TEXT = Regex("""(?i)sha-?256\s*[:=]?\s*([a-fA-F0-9]{64})""")
+    private val URL_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+    private val CODE_FENCE_REGEX = Regex("""```[\s\S]*?```""")
+    private val HASH_LINE_REGEX = Regex("""(?im)^.*(?:sha-?256|versionCode)\s*[:=].*$""")
 
     fun isNewer(latest: Int, installed: Int): Boolean = latest > installed
+
+    /**
+     * Compares semantic version strings such as `"1.0.4"` vs `"1.0.3"` (tolerant of leading `v`
+     * and suffixes like `-beta`). Returns true only when [latestName] is strictly greater.
+     */
+    fun isSemverNewer(latestName: String, installedName: String): Boolean {
+        val latest = parseSemverParts(latestName)
+        val installed = parseSemverParts(installedName)
+        if (latest.isEmpty() || installed.isEmpty()) return false
+        val maxLen = maxOf(latest.size, installed.size)
+        for (i in 0 until maxLen) {
+            val l = latest.getOrElse(i) { 0 }
+            val c = installed.getOrElse(i) { 0 }
+            if (l != c) return l > c
+        }
+        return false
+    }
+
+    private fun parseSemverParts(raw: String): List<Int> {
+        val clean = raw.trim().removePrefix("v").removePrefix("V")
+            .substringBefore('-')
+            .substringBefore('+')
+            .trim()
+        if (clean.isEmpty()) return emptyList()
+        return clean.split('.').mapNotNull { it.trim().toIntOrNull() }
+    }
 
     /**
      * Only HTTPS on an allow-listed host, no embedded credentials and no non-standard port.
@@ -76,16 +105,21 @@ object UpdateLogic {
         SHA256_IN_TEXT.find(text.orEmpty())?.groupValues?.getOrNull(1)?.lowercase(Locale.ROOT)
 
     /**
-     * Release notes are untrusted display text: control characters are removed, length is capped
-     * and they are always rendered as plain text (never HTML), so they cannot inject UI or logs.
+     * Release notes are untrusted display text: control characters, raw URLs, code blocks, and
+     * technical checksum/versionCode lines are stripped so only clean highlights reach the UI.
      */
-    fun sanitizeReleaseNotes(raw: String?, maxChars: Int = 4000): String {
-        val cleaned = raw.orEmpty()
+    fun sanitizeReleaseNotes(raw: String?, maxChars: Int = 600): String {
+        val stripped = raw.orEmpty()
             .replace("\r\n", "\n")
             .replace('\r', '\n')
+            .replace(CODE_FENCE_REGEX, "")
+            .replace(HASH_LINE_REGEX, "")
+            .replace(URL_REGEX, "")
+            .replace(Regex("""(?m)^#+\s*"""), "")
+            .replace(Regex("""\n{3,}"""), "\n\n")
             .filter { it == '\n' || it == '\t' || !it.isISOControl() }
             .trim()
-        return if (cleaned.length <= maxChars) cleaned else cleaned.take(maxChars).trimEnd() + "…"
+        return if (stripped.length <= maxChars) stripped else stripped.take(maxChars).trimEnd() + "…"
     }
 
     fun formatBytes(bytes: Long): String {

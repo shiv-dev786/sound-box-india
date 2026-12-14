@@ -31,6 +31,15 @@ abstract class SoundboxDatabase : RoomDatabase() {
                 context.applicationContext,
                 SoundboxDatabase::class.java,
                 DB_NAME
+            )
+                .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
+                .build()
+
+        /** Safe non-crashing fallback database if on-disk SQLite storage cannot be initialized. */
+        fun openInMemory(context: Context): SoundboxDatabase =
+            Room.inMemoryDatabaseBuilder(
+                context.applicationContext,
+                SoundboxDatabase::class.java
             ).build()
     }
 }

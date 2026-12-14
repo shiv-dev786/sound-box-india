@@ -2,6 +2,9 @@ package dev.soundbox.local.tts
 
 import dev.soundbox.local.core.common.Formatters
 import dev.soundbox.local.core.model.AmountFormat
+import dev.soundbox.local.core.model.AnnouncementBlock
+import dev.soundbox.local.core.model.AnnouncementPreset
+import dev.soundbox.local.core.model.AppSettings
 import dev.soundbox.local.core.model.Language
 import java.math.BigDecimal
 
@@ -113,6 +116,131 @@ object MerchantAnnouncementComposer {
         return joinSentences(listOf(opening, payment, ending), language).take(MAX_LENGTH).trim()
     }
 
+    /**
+     * Composes a structured voice announcement honoring the user's selected
+     * [AnnouncementPreset], custom block order, enabled blocks, shop name, and thank-you message.
+     * Always uses the real [amount] supplied by the parser (or explicit test amount).
+     */
+    fun composeFromSettings(
+        amount: BigDecimal,
+        settings: AppSettings,
+        appName: String = "UPI",
+        payerName: String = "",
+        timestampMs: Long = System.currentTimeMillis()
+    ): String {
+        val language = settings.language
+        val shop = sanitizeValue(settings.shopName, MAX_SHOP)
+            .ifBlank { sanitizeValue(settings.profileName, MAX_SHOP) }
+        val cleanApp = sanitizeValue(appName, MAX_APP).ifBlank { "UPI" }
+        val cleanPayer = sanitizeValue(payerName, MAX_SHOP)
+            .takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) && !it.equals("UPI Customer", ignoreCase = true) }
+            .orEmpty()
+
+        val formattedAmount = formatAmount(amount, settings.amountFormat, language)
+        val isWords = settings.amountFormat == AmountFormat.WORDS
+
+        val defaultThankYou = when (language) {
+            Language.HINDI -> "धन्यवाद!"
+            Language.HINGLISH -> "Dhanyavaad!"
+            else -> "Thank you!"
+        }
+        val thankYou = sanitizeValue(settings.thankYouMessage, MAX_THANK_YOU)
+            .ifBlank { sanitizeValue(settings.endingSentence, MAX_THANK_YOU) }
+            .ifBlank { defaultThankYou }
+
+        val amountPhrase = formatAmountPhrase(formattedAmount, isWords, language)
+
+        val composed = when (settings.announcementPreset) {
+            AnnouncementPreset.PAYMENT_FIRST -> {
+                val parts = mutableListOf(amountPhrase)
+                if (shop.isNotBlank()) parts += shop
+                if (thankYou.isNotBlank()) parts += thankYou
+                parts.joinToString(", ")
+            }
+
+            AnnouncementPreset.SHOP_FIRST -> {
+                val core = if (shop.isNotBlank()) {
+                    when (language) {
+                        Language.HINDI -> "$shop में $amountPhrase"
+                        Language.HINGLISH -> "$shop mein $amountPhrase"
+                        Language.ENGLISH -> "$shop received ${formatEnglishAmountOnly(formattedAmount, isWords)}"
+                        else -> "$shop, $amountPhrase"
+                    }
+                } else {
+                    amountPhrase
+                }
+                if (thankYou.isNotBlank()) "$core, $thankYou" else core
+            }
+
+            AnnouncementPreset.PAYMENT_ONLY -> amountPhrase
+
+            AnnouncementPreset.CUSTOM -> {
+                val ordered = AnnouncementBlock.normalizeOrder(settings.customBlockOrder)
+                val enabled = settings.enabledBlocks.ifEmpty { setOf(AnnouncementBlock.AMOUNT) }
+                val activeBlocks = ordered.filter { it in enabled }
+                val parts = mutableListOf<String>()
+
+                activeBlocks.forEachIndexed { index, block ->
+                    when (block) {
+                        AnnouncementBlock.SHOP_NAME -> {
+                            if (shop.isNotBlank()) {
+                                val nextIsAmount = activeBlocks.getOrNull(index + 1) == AnnouncementBlock.AMOUNT
+                                val shopText = when {
+                                    language == Language.HINDI && nextIsAmount -> "$shop में"
+                                    language == Language.HINGLISH && nextIsAmount -> "$shop mein"
+                                    else -> shop
+                                }
+                                parts += shopText
+                            }
+                        }
+
+                        AnnouncementBlock.AMOUNT -> {
+                            parts += amountPhrase
+                        }
+
+                        AnnouncementBlock.APP_NAME -> {
+                            val sourceText = formatSourcePhrase(cleanApp, cleanPayer, language)
+                            if (sourceText.isNotBlank()) parts += sourceText
+                        }
+
+                        AnnouncementBlock.THANK_YOU -> {
+                            if (thankYou.isNotBlank()) parts += thankYou
+                        }
+                    }
+                }
+                if (parts.isEmpty()) amountPhrase else parts.joinToString(", ")
+            }
+        }
+
+        return composed
+            .replace(Regex(",\\s*([!?.।])"), "$1")
+            .replace(WHITESPACE, " ")
+            .trim()
+            .take(MAX_LENGTH)
+    }
+
+    private fun formatAmountPhrase(
+        formattedAmount: String,
+        isWords: Boolean,
+        language: Language
+    ): String = when (language) {
+        Language.HINDI -> if (isWords) "$formattedAmount रुपये प्राप्त हुए" else "₹$formattedAmount प्राप्त हुए"
+        Language.HINGLISH -> if (isWords) "$formattedAmount rupaye prapt hue" else "₹$formattedAmount prapt hue"
+        Language.ENGLISH -> if (isWords) "$formattedAmount rupees received" else "₹$formattedAmount received"
+        else -> "$formattedAmount${language.spokenSuffix}"
+    }
+
+    private fun formatEnglishAmountOnly(formattedAmount: String, isWords: Boolean): String =
+        if (isWords) "$formattedAmount rupees" else "₹$formattedAmount"
+
+    private fun formatSourcePhrase(appName: String, payerName: String, language: Language): String {
+        return when (language) {
+            Language.HINDI -> if (payerName.isNotBlank()) "$payerName से, $appName द्वारा" else "$appName द्वारा"
+            Language.HINGLISH -> if (payerName.isNotBlank()) "$payerName se, $appName par" else "$appName par"
+            else -> if (payerName.isNotBlank()) "from $payerName via $appName" else "via $appName"
+        }
+    }
+
     /** Replaces known variables, removes unknown placeholders and stray braces, tidies spacing. */
     fun render(template: String, values: Values): String {
         var result = template.replace(Regex("[\r\n\t]+"), " ")
@@ -170,4 +298,5 @@ object MerchantAnnouncementComposer {
 
     private const val MAX_SHOP = 60
     private const val MAX_APP = 40
+    private const val MAX_THANK_YOU = 120
 }

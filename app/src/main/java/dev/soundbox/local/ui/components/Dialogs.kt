@@ -15,11 +15,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.soundbox.local.ui.theme.GlassSurface
-import dev.soundbox.local.ui.theme.NeonCyan
-import dev.soundbox.local.ui.theme.TextPrimary
-import dev.soundbox.local.ui.theme.TextSecondary
+import dev.soundbox.local.ui.theme.CardWhite
+import dev.soundbox.local.ui.theme.NavyDeep
+import dev.soundbox.local.ui.theme.SlatePrimary
+import dev.soundbox.local.ui.theme.SlateSecondary
 
 @Composable
 fun TextEditDialog(
@@ -36,10 +37,10 @@ fun TextEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GlassSurface,
-        titleContentColor = TextPrimary,
-        textContentColor = TextSecondary,
-        title = { Text(title) },
+        containerColor = CardWhite,
+        titleContentColor = SlatePrimary,
+        textContentColor = SlateSecondary,
+        title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
             Column {
                 OutlinedTextField(
@@ -61,11 +62,11 @@ fun TextEditDialog(
         },
         confirmButton = {
             TextButton(onClick = { onSave(value) }, enabled = valid) {
-                Text("Save", color = NeonCyan)
+                Text("Save", color = NavyDeep, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondary) }
+            TextButton(onClick = onDismiss) { Text("Cancel", color = SlateSecondary) }
         }
     )
 }

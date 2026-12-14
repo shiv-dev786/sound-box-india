@@ -6,39 +6,51 @@ import android.content.Intent
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import dev.soundbox.local.core.common.AppLog
 
 object MonitorController {
 
-    fun canListen(context: Context): Boolean {
+    fun canListen(context: Context): Boolean = runCatching {
         val enabled = Settings.Secure.getString(
             context.contentResolver,
             "enabled_notification_listeners"
         ).orEmpty()
-        if (enabled.isBlank()) return false
+        if (enabled.isBlank()) return@runCatching false
         val component = ComponentName(context, PaymentNotificationListener::class.java)
-        return enabled.split(':').any { entry ->
+        enabled.split(':').any { entry ->
             ComponentName.unflattenFromString(entry) == component
         }
-    }
+    }.onFailure { error ->
+        AppLog.warn("monitor", "Could not check notification listener access", error)
+    }.getOrDefault(false)
 
     fun listenerSettingsIntent(context: Context): Intent =
         Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
-    fun start(context: Context) {
+    fun start(context: Context): Boolean = runCatching {
         val intent = Intent(context, PaymentMonitorService::class.java)
         ContextCompat.startForegroundService(context, intent)
-    }
+        true
+    }.onFailure { error ->
+        AppLog.warn("monitor", "Could not start payment monitor foreground service", error)
+    }.getOrDefault(false)
 
     fun stop(context: Context) {
-        context.stopService(Intent(context, PaymentMonitorService::class.java))
+        runCatching {
+            context.stopService(Intent(context, PaymentMonitorService::class.java))
+        }.onFailure { error ->
+            AppLog.warn("monitor", "Could not stop payment monitor service", error)
+        }
     }
 
-    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
-        val manager = context.getSystemService(PowerManager::class.java) ?: return true
-        return manager.isIgnoringBatteryOptimizations(context.packageName)
-    }
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean = runCatching {
+        val manager = context.getSystemService(PowerManager::class.java) ?: return@runCatching true
+        manager.isIgnoringBatteryOptimizations(context.packageName)
+    }.onFailure { error ->
+        AppLog.warn("monitor", "Could not check battery optimization state", error)
+    }.getOrDefault(true)
 
     /**
      * Opens the system battery-optimisation list. The per-app request intent would require

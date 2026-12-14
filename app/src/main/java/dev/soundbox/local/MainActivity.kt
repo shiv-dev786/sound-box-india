@@ -4,31 +4,56 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,7 +65,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -55,14 +84,22 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import dev.soundbox.local.core.common.AppLog
+import dev.soundbox.local.core.model.Transaction
+import dev.soundbox.local.core.security.AppLockHelper
+import dev.soundbox.local.data.EncryptedBackupSummary
+import dev.soundbox.local.data.LocalStorageManager
+import dev.soundbox.local.data.SavedLocalFile
 import dev.soundbox.local.detection.MonitorController
+import dev.soundbox.local.domain.PdfReportGenerator
+import dev.soundbox.local.domain.UpiQrGenerator
 import dev.soundbox.local.ui.AppViewModel
 import dev.soundbox.local.ui.components.NeonBackground
+import dev.soundbox.local.ui.components.SaffronButton
 import dev.soundbox.local.ui.screens.AboutScreen
+import dev.soundbox.local.ui.screens.AlertScreen
 import dev.soundbox.local.ui.screens.AppControlsScreen
 import dev.soundbox.local.ui.screens.HistoryScreen
 import dev.soundbox.local.ui.screens.HomeScreen
-import dev.soundbox.local.ui.screens.NotificationManagerScreen
 import dev.soundbox.local.ui.screens.OnboardingScreen
 import dev.soundbox.local.ui.screens.PaymentAnnouncementScreen
 import dev.soundbox.local.ui.screens.PrivacyScreen
@@ -71,27 +108,48 @@ import dev.soundbox.local.ui.screens.SettingsScreen
 import dev.soundbox.local.ui.screens.TeamScreen
 import dev.soundbox.local.ui.screens.UpdateScreen
 import dev.soundbox.local.ui.screens.VoiceScreen
-import dev.soundbox.local.ui.theme.GlassBorder
-import dev.soundbox.local.ui.theme.GlassDeep
-import dev.soundbox.local.ui.theme.NeonCyan
+import dev.soundbox.local.ui.theme.CardBorder
+import dev.soundbox.local.ui.theme.CardWhite
+import dev.soundbox.local.ui.theme.EmeraldBorder
+import dev.soundbox.local.ui.theme.EmeraldGreen
+import dev.soundbox.local.ui.theme.EmeraldSoft
+import dev.soundbox.local.ui.theme.InfoBlueBg
+import dev.soundbox.local.ui.theme.NavyDeep
+import dev.soundbox.local.ui.theme.OffWhiteBg
+import dev.soundbox.local.ui.theme.SaffronBorder
+import dev.soundbox.local.ui.theme.SaffronOrange
+import dev.soundbox.local.ui.theme.SaffronSoft
+import dev.soundbox.local.ui.theme.SlatePrimary
+import dev.soundbox.local.ui.theme.SlateSecondary
 import dev.soundbox.local.ui.theme.SoundboxTheme
-import dev.soundbox.local.ui.theme.TextSecondary
 import dev.soundbox.local.update.ApkInstaller
 import dev.soundbox.local.update.ApkVerifier
+import dev.soundbox.local.update.UpdateState
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Every screen can show amounts or payer names, so keep the whole window out of
-        // screenshots, screen recordings and the recents thumbnail.
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE
-        )
-        enableEdgeToEdge()
+        if (!BuildConfig.DEBUG) {
+            runCatching {
+                window.setFlags(
+                    WindowManager.LayoutParams.FLAG_SECURE,
+                    WindowManager.LayoutParams.FLAG_SECURE
+                )
+            }.onFailure { error ->
+                AppLog.warn("ui", "Could not apply FLAG_SECURE", error)
+            }
+        }
+        runCatching {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            )
+        }.onFailure { error ->
+            AppLog.warn("ui", "Could not enable edge-to-edge system bars", error)
+        }
         setContent {
-            val viewModel: AppViewModel = viewModel()
+            val viewModel: AppViewModel = viewModel(factory = AppViewModel.factory(application))
             SoundboxRoot(viewModel = viewModel)
         }
     }
@@ -100,15 +158,16 @@ class MainActivity : ComponentActivity() {
 private data class Tab(
     val route: String,
     val label: String,
-    val icon: ImageVector
+    val contentDescription: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
 )
 
 private val tabs = listOf(
-    Tab("home", "Home", Icons.Filled.Home),
-    Tab("alerts", "Alerts", Icons.Filled.Notifications),
-    Tab("history", "History", Icons.Filled.List),
-    Tab("privacy", "Privacy", Icons.Filled.Lock),
-    Tab("settings", "Settings", Icons.Filled.Settings)
+    Tab("home", "Home", "Home", Icons.Filled.Home, Icons.Outlined.Home),
+    Tab("alerts", "Alert", "Alert", Icons.Filled.Notifications, Icons.Outlined.Notifications),
+    Tab("history", "History", "History", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
+    Tab("privacy", "Privacy", "Privacy Settings", Icons.Filled.Shield, Icons.Outlined.Shield)
 )
 
 @Composable
@@ -117,15 +176,53 @@ private fun SoundboxRoot(viewModel: AppViewModel) {
     val bootstrapped by viewModel.bootstrapped.collectAsStateWithLifecycle()
     val listenerEnabled by viewModel.listenerEnabled.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val activity = context as? FragmentActivity
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var installAllowed by remember { mutableStateOf(ApkInstaller.canInstall(context)) }
+    var appUnlocked by remember { mutableStateOf(false) }
+    var appLockError by remember { mutableStateOf<String?>(null) }
+    var authPromptVisible by remember { mutableStateOf(false) }
 
-    DisposableEffect(lifecycleOwner) {
+    fun triggerUnlock() {
+        val host = activity ?: return
+        if (authPromptVisible) return
+        authPromptVisible = true
+        appLockError = null
+        AppLockHelper.authenticate(
+            activity = host,
+            onSuccess = {
+                authPromptVisible = false
+                appUnlocked = true
+                appLockError = null
+            },
+            onError = { message ->
+                authPromptVisible = false
+                appLockError = message
+            }
+        )
+    }
+
+    LaunchedEffect(bootstrapped, settings.appLockEnabled, appUnlocked) {
+        if (bootstrapped && settings.appLockEnabled && !appUnlocked) {
+            triggerUnlock()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, settings.appLockEnabled) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshPermissions()
-                installAllowed = ApkInstaller.canInstall(context)
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.refreshPermissions()
+                    viewModel.refreshSecurityAudit()
+                    installAllowed = ApkInstaller.canInstall(context)
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    if (settings.appLockEnabled && !authPromptVisible) {
+                        appUnlocked = false
+                    }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -136,24 +233,25 @@ private fun SoundboxRoot(viewModel: AppViewModel) {
         ActivityResultContracts.RequestPermission()
     ) { }
 
-    val smsLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        viewModel.setSmsMode(granted)
-        if (!granted) {
-            Toast.makeText(context, "SMS permission was not granted", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     LaunchedEffect(settings.onboardingComplete) {
         if (settings.onboardingComplete &&
             Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(
-                context, Manifest.permission.POST_NOTIFICATIONS
-            ) != PackageManager.PERMISSION_GRANTED
+            runCatching {
+                ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
         ) {
-            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            runCatching {
+                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }.onFailure { error ->
+                AppLog.warn("ui", "Notification permission prompt unavailable", error)
+            }
         }
+    }
+
+    val screenLockAvailable = remember(bootstrapped, settings.appLockEnabled) {
+        AppLockHelper.canAuthenticate(context)
     }
 
     SoundboxTheme(themeMode = settings.theme) {
@@ -163,7 +261,64 @@ private fun SoundboxRoot(viewModel: AppViewModel) {
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = NeonCyan)
+                    CircularProgressIndicator(color = NavyDeep)
+                }
+
+                settings.appLockEnabled && !appUnlocked -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.padding(32.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = NavyDeep,
+                            border = BorderStroke(1.dp, CardBorder),
+                            modifier = Modifier.size(72.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_brand_logo),
+                                contentDescription = "Sound Box India icon",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        val lockMessage = appLockError?.takeIf { it.isNotBlank() }
+                            ?: if (!screenLockAvailable) AppLockHelper.NO_SCREEN_LOCK_MESSAGE else null
+                        if (!lockMessage.isNullOrBlank()) {
+                            Text(
+                                text = lockMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateSecondary
+                            )
+                        }
+                        if (screenLockAvailable) {
+                            SaffronButton(
+                                text = "Unlock with Phone Screen Lock",
+                                onClick = { triggerUnlock() },
+                                modifier = Modifier.testTag("native_screen_lock_unlock_button")
+                            )
+                        }
+                        if (!screenLockAvailable || !appLockError.isNullOrBlank()) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.setAppLockEnabled(false)
+                                    appUnlocked = true
+                                    appLockError = null
+                                },
+                                modifier = Modifier.testTag("disable_unavailable_screen_lock_button")
+                            ) {
+                                Text(
+                                    text = "Disable Screen Lock & Continue",
+                                    color = NavyDeep,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
                 }
 
                 !settings.onboardingComplete -> OnboardingScreen(
@@ -181,17 +336,7 @@ private fun SoundboxRoot(viewModel: AppViewModel) {
                 else -> MainScaffold(
                     viewModel = viewModel,
                     installAllowed = installAllowed,
-                    onSmsMode = { enabled ->
-                        if (enabled) {
-                            val granted = ContextCompat.checkSelfPermission(
-                                context, Manifest.permission.RECEIVE_SMS
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (granted) viewModel.setSmsMode(true)
-                            else smsLauncher.launch(Manifest.permission.RECEIVE_SMS)
-                        } else {
-                            viewModel.setSmsMode(false)
-                        }
-                    }
+                    onMarkAppUnlocked = { appUnlocked = true }
                 )
             }
         }
@@ -202,21 +347,43 @@ private fun SoundboxRoot(viewModel: AppViewModel) {
 private fun MainScaffold(
     viewModel: AppViewModel,
     installAllowed: Boolean,
-    onSmsMode: (Boolean) -> Unit
+    onMarkAppUnlocked: () -> Unit
 ) {
     val navController = rememberNavController()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val staff by viewModel.staff.collectAsStateWithLifecycle()
     val listenerEnabled by viewModel.listenerEnabled.collectAsStateWithLifecycle()
-    val listenerConnected by viewModel.listenerConnected.collectAsStateWithLifecycle()
-    val batteryExempt by viewModel.batteryExempt.collectAsStateWithLifecycle()
     val customApps by viewModel.customApps.collectAsStateWithLifecycle()
-    val lastEvent by viewModel.lastEvent.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val ttsVoices by viewModel.ttsVoices.collectAsStateWithLifecycle()
+    val audioOutput by viewModel.audioOutput.collectAsStateWithLifecycle()
+    val storageSizeLabel by viewModel.storageSizeLabel.collectAsStateWithLifecycle()
+    val savedFiles by viewModel.savedFiles.collectAsStateWithLifecycle()
+    val securityAudit by viewModel.securityAudit.collectAsStateWithLifecycle()
+    val startupWarnings by viewModel.startupWarnings.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val activity = context as? FragmentActivity
     val signerSha256 = remember { ApkVerifier.installedSignerSha256(context) }
+
+    var verifiedBackupDialog by remember { mutableStateOf<EncryptedBackupSummary?>(null) }
+    var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
+
+    fun handleOpenSavedFile(file: SavedLocalFile) {
+        if (file.name.endsWith(".enc", ignoreCase = true)) {
+            LocalStorageManager.verifyEncryptedBackup(context, file)
+                .onSuccess { summary -> verifiedBackupDialog = summary }
+                .onFailure {
+                    Toast.makeText(
+                        context,
+                        "Encrypted backup could not be verified on this device",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+        } else {
+            openSavedLocalFile(context, file)
+        }
+    }
 
     LaunchedEffect(listenerEnabled, settings.alertsEnabled, settings.onboardingComplete) {
         if (listenerEnabled && settings.alertsEnabled && settings.onboardingComplete) {
@@ -229,28 +396,41 @@ private fun MainScaffold(
     val showBar = tabs.any { it.route == currentRoute }
 
     Scaffold(
-        containerColor = Color.Transparent,
+        containerColor = OffWhiteBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             if (showBar) {
-                androidx.compose.foundation.layout.Column {
-                    HorizontalDivider(color = GlassBorder.copy(alpha = 0.5f))
+                Column {
+                    HorizontalDivider(color = CardBorder)
                     NavigationBar(
-                        containerColor = GlassDeep.copy(alpha = 0.96f),
+                        containerColor = CardWhite,
                         tonalElevation = 0.dp
                     ) {
                         tabs.forEach { tab ->
+                            val selected = currentRoute == tab.route
                             NavigationBarItem(
-                                selected = currentRoute == tab.route,
+                                selected = selected,
                                 onClick = { navController.go(tab.route) },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.contentDescription
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = NeonCyan,
-                                    selectedTextColor = NeonCyan,
-                                    indicatorColor = NeonCyan.copy(alpha = 0.14f),
-                                    unselectedIconColor = TextSecondary,
-                                    unselectedTextColor = TextSecondary
-                                )
+                                    selectedIconColor = NavyDeep,
+                                    selectedTextColor = NavyDeep,
+                                    indicatorColor = InfoBlueBg,
+                                    unselectedIconColor = SlateSecondary,
+                                    unselectedTextColor = SlateSecondary
+                                ),
+                                modifier = Modifier.testTag("nav_tab_${tab.route}")
                             )
                         }
                     }
@@ -258,25 +438,69 @@ private fun MainScaffold(
             }
         }
     ) { padding ->
-        NavHost(
-            navController = navController,
-            startDestination = "home",
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            val activeWarning = startupWarnings.firstOrNull()
+            if (activeWarning != null) {
+                Surface(
+                    color = SaffronSoft,
+                    border = BorderStroke(1.dp, SaffronBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("startup_warning_banner"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Info,
+                            contentDescription = "Startup notice",
+                            tint = SaffronOrange,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = activeWarning,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlatePrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { viewModel.dismissStartupWarning(activeWarning) },
+                            modifier = Modifier.testTag("dismiss_startup_warning_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Dismiss notice",
+                                tint = SlateSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            NavHost(
+                navController = navController,
+                startDestination = "home",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
             composable("home") {
                 HomeScreen(
                     settings = settings,
                     transactions = transactions,
                     listenerEnabled = listenerEnabled,
-                    lastEvent = lastEvent,
-                    onOpenSettings = { navController.go("settings") },
+                    audioOutput = audioOutput,
                     onOpenHistory = { navController.go("history") },
                     onOpenAlerts = { navController.go("alerts") },
-                    onOpenVoice = { navController.go("voice") },
-                    onOpenApps = { navController.go("apps") },
-                    onOpenUpdate = { navController.go("update") },
                     onTestSound = { viewModel.testAnnouncement() },
                     onEnableMonitoring = {
                         if (viewModel.listenerEnabled.value) {
@@ -287,160 +511,461 @@ private fun MainScaffold(
                             }
                         }
                     },
-                    onReplay = { viewModel.replayAnnouncement(it) }
+                    onReplay = { viewModel.replayAnnouncement(it) },
+                    onVolumeChange = { viewModel.setAnnouncementVolume(it) },
+                    onLanguageSelect = { viewModel.setLanguage(it) },
+                    onSaveShopProfile = { shopName, location ->
+                        viewModel.setShopName(shopName)
+                        viewModel.setProfileName(shopName)
+                        viewModel.setShopLocation(location)
+                    },
+                    onSaveUpiId = { viewModel.setUpiId(it) },
+                    onDownloadHighResQr = { upiId, shopName ->
+                        saveHighResQrStandee(
+                            context = context,
+                            upiId = upiId,
+                            shopName = shopName,
+                            shareAfterSave = false,
+                            onSaved = { viewModel.refreshSavedFiles() }
+                        )
+                    },
+                    onShareQr = { upiId, shopName ->
+                        saveHighResQrStandee(
+                            context = context,
+                            upiId = upiId,
+                            shopName = shopName,
+                            shareAfterSave = true,
+                            onSaved = { viewModel.refreshSavedFiles() }
+                        )
+                    },
+                    onDownloadTodayPdf = { todayList ->
+                        exportPdfReport(
+                            context = context,
+                            shopName = settings.shopName.ifBlank { settings.profileName },
+                            periodTitle = "Today's Collection",
+                            transactions = todayList,
+                            onSaved = { viewModel.refreshSavedFiles() }
+                        )
+                    }
                 )
             }
 
             composable("alerts") {
-                NotificationManagerScreen(
+                AlertScreen(
                     settings = settings,
                     listenerEnabled = listenerEnabled,
-                    listenerConnected = listenerConnected,
-                    batteryExempt = batteryExempt,
-                    lastEvent = lastEvent,
-                    onAlerts = { viewModel.setAlertsEnabled(it) },
-                    onMuted = { viewModel.setMuted(it) },
-                    onSmsMode = onSmsMode,
+                    onToggleAnnouncementSound = { enabled ->
+                        viewModel.setAlertsEnabled(enabled)
+                        viewModel.setMuted(!enabled)
+                        viewModel.setMerchantEnabled(enabled)
+                    },
+                    onVolumeChange = { viewModel.setAnnouncementVolume(it) },
+                    onToggleUltraLoudMode = { viewModel.setUltraLoudMode(it) },
+                    onLanguageSelect = { viewModel.setLanguage(it) },
+                    onVoiceGenderSelect = { viewModel.setVoiceGender(it) },
+                    onSpeechRateChange = { viewModel.setSpeechRate(it) },
+                    onSelectPreset = { viewModel.setAnnouncementPreset(it) },
+                    onToggleBlock = { block, enabled -> viewModel.toggleAnnouncementBlock(block, enabled) },
+                    onMoveBlockUp = { viewModel.moveAnnouncementBlockUp(it) },
+                    onMoveBlockDown = { viewModel.moveAnnouncementBlockDown(it) },
+                    onSaveShopName = { name ->
+                        viewModel.setShopName(name)
+                        viewModel.setProfileName(name)
+                    },
+                    onSaveThankYou = { viewModel.setThankYouMessage(it) },
+                    onTestSound = { viewModel.testAnnouncement() },
                     onOpenListenerSettings = {
                         runCatching {
                             context.startActivity(MonitorController.listenerSettingsIntent(context))
                         }
                     },
-                    onOpenBatterySettings = {
-                        runCatching {
-                            context.startActivity(MonitorController.batteryOptimizationIntent(context))
-                        }
-                    },
-                    onTest = { viewModel.testAnnouncement() },
-                    onOpenApps = { navController.go("apps") }
+                    onOpenApps = { navController.navigate("apps") },
+                    onOpenCustomTemplates = { navController.navigate("payment-announcement") }
                 )
             }
 
             composable("history") {
                 HistoryScreen(
                     transactions = transactions,
+                    savedFiles = savedFiles,
                     onDelete = { viewModel.deleteTransaction(it) },
-                    onShareCsv = { text -> shareText(context, text) },
-                    onReplay = { viewModel.replayAnnouncement(it) }
+                    onShareCsv = { csv ->
+                        exportCsvReport(
+                            context = context,
+                            csv = csv,
+                            onSaved = { viewModel.refreshSavedFiles() }
+                        )
+                    },
+                    onExportPdf = { periodLabel, list ->
+                        exportPdfReport(
+                            context = context,
+                            shopName = settings.shopName.ifBlank { settings.profileName },
+                            periodTitle = periodLabel,
+                            transactions = list,
+                            onSaved = { viewModel.refreshSavedFiles() }
+                        )
+                    },
+                    onReplay = { viewModel.replayAnnouncement(it) },
+                    onBackupNow = {
+                        viewModel.backupTransactionsNow { ok ->
+                            Toast.makeText(
+                                context,
+                                if (ok) "AES-256 encrypted backup saved to Documents/SoundBoxIndia" else "Could not save encrypted backup",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    onRefreshSavedFiles = { viewModel.refreshSavedFiles() },
+                    onOpenSavedFile = { file -> handleOpenSavedFile(file) },
+                    onDeleteSavedFile = { file ->
+                        viewModel.deleteSavedFile(file) { deleted ->
+                            Toast.makeText(
+                                context,
+                                if (deleted) "Deleted ${file.name}" else "Could not delete ${file.name}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
                 )
             }
 
             composable("privacy") {
                 PrivacyScreen(
                     settings = settings,
+                    transactionCount = transactions.size,
+                    storageSizeLabel = storageSizeLabel,
                     listenerEnabled = listenerEnabled,
-                    batteryExempt = batteryExempt,
-                    signerSha256 = signerSha256,
-                    updateConfigured = viewModel.updateConfigured,
-                    onClearHistory = { viewModel.clearTransactions() },
-                    onReset = { viewModel.resetEverything() }
+                    savedFiles = savedFiles,
+                    updateState = updateState,
+                    securityAudit = securityAudit,
+                    onBack = { navController.go("home") },
+                    onShareAnonymousUsage = { viewModel.setShareAnonymousUsage(it) },
+                    onPersonalisedExperience = { viewModel.setPersonalisedExperience(it) },
+                    onDeviceOnlyBackup = { viewModel.setDeviceOnlyBackup(it) },
+                    onToggleAppLock = { enable ->
+                        if (!enable) {
+                            viewModel.setAppLockEnabled(false)
+                            Toast.makeText(context, "Phone screen lock disabled", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val host = activity
+                            if (host == null || !AppLockHelper.canAuthenticate(context)) {
+                                Toast.makeText(
+                                    context,
+                                    AppLockHelper.NO_SCREEN_LOCK_MESSAGE,
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                AppLockHelper.authenticate(
+                                    activity = host,
+                                    title = "Unlock with Phone Screen Lock",
+                                    subtitle = "Confirm with your phone's Fingerprint, Face Unlock, or PIN",
+                                    onSuccess = {
+                                        onMarkAppUnlocked()
+                                        viewModel.setAppLockEnabled(true)
+                                        Toast.makeText(context, "Phone screen lock enabled ✓", Toast.LENGTH_SHORT).show()
+                                    },
+                                    onError = { message ->
+                                        if (message.isNotBlank()) {
+                                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    },
+                    onClearTransactionHistory = { viewModel.clearTransactions() },
+                    onClearAlertHistory = { viewModel.clearAlertHistory() },
+                    onOpenListenerSettings = {
+                        runCatching {
+                            context.startActivity(MonitorController.listenerSettingsIntent(context))
+                        }
+                    },
+                    onBackupNow = {
+                        viewModel.backupTransactionsNow { ok ->
+                            Toast.makeText(
+                                context,
+                                if (ok) "AES-256 encrypted backup saved to Documents/SoundBoxIndia" else "Could not save encrypted backup",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    onRefreshSavedFiles = { viewModel.refreshSavedFiles() },
+                    onOpenSavedFile = { file -> handleOpenSavedFile(file) },
+                    onDeleteSavedFile = { file ->
+                        viewModel.deleteSavedFile(file) { deleted ->
+                            Toast.makeText(
+                                context,
+                                if (deleted) "Deleted ${file.name}" else "Could not delete ${file.name}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    onCheckForUpdates = {
+                        dismissedUpdateTag = null
+                        viewModel.checkForUpdates()
+                    },
+                    onDownloadUpdate = { viewModel.downloadUpdate() },
+                    onInstallUpdate = { viewModel.installUpdate() },
+                    onShareApp = {
+                        shareText(
+                            context,
+                            "Sound Box India — Instant UPI payment voice alerts on your phone. 100% local, encrypted, no login required!"
+                        )
+                    }
                 )
             }
 
             composable("settings") {
-                SettingsScreen(
-                    settings = settings,
-                    listenerEnabled = listenerEnabled,
-                    customAppsCount = customApps.size,
-                    updateConfigured = viewModel.updateConfigured,
-                    onSaveName = { viewModel.setProfileName(it) },
-                    onOpenVoice = { navController.go("voice") },
-                    onOpenPaymentAnnouncement = { navController.go("payment-announcement") },
-                    onOpenApps = { navController.go("apps") },
-                    onOpenAlerts = { navController.go("alerts") },
-                    onOpenPrivacy = { navController.go("privacy") },
-                    onOpenReports = { navController.go("reports") },
-                    onOpenTeam = { navController.go("team") },
-                    onOpenUpdate = { navController.go("update") },
-                    onOpenAbout = { navController.go("about") },
-                    onClearTransactions = { viewModel.clearTransactions() },
-                    onReset = { viewModel.resetEverything() }
-                )
+                Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                    SettingsScreen(
+                        settings = settings,
+                        listenerEnabled = listenerEnabled,
+                        customAppsCount = customApps.size,
+                        updateConfigured = viewModel.updateConfigured,
+                        onSaveName = { viewModel.setProfileName(it) },
+                        onOpenVoice = { navController.navigate("voice") },
+                        onOpenPaymentAnnouncement = { navController.navigate("payment-announcement") },
+                        onOpenApps = { navController.navigate("apps") },
+                        onOpenAlerts = { navController.go("alerts") },
+                        onOpenPrivacy = { navController.go("privacy") },
+                        onOpenReports = { navController.navigate("reports") },
+                        onOpenTeam = { navController.navigate("team") },
+                        onOpenUpdate = { navController.navigate("update") },
+                        onOpenAbout = { navController.navigate("about") },
+                        onClearTransactions = { viewModel.clearTransactions() },
+                        onReset = { viewModel.resetEverything() }
+                    )
+                }
             }
 
             composable("voice") {
-                VoiceScreen(
-                    settings = settings,
-                    onBack = { navController.popBackStack() },
-                    onLanguage = { viewModel.setLanguage(it) },
-                    onMuted = { viewModel.setMuted(it) },
-                    onThankYou = { viewModel.setThankYouMessage(it) },
-                    onEndingNote = { viewModel.setEndingNote(it) },
-                    onSpeechRate = { viewModel.setSpeechRate(it) },
-                    onSpeechPitch = { viewModel.setSpeechPitch(it) },
-                    onTest = { viewModel.testAnnouncement() },
-                    onOpenPaymentAnnouncement = { navController.go("payment-announcement") }
-                )
+                Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                    VoiceScreen(
+                        settings = settings,
+                        onBack = { navController.popBackStack() },
+                        onLanguage = { viewModel.setLanguage(it) },
+                        onMuted = { viewModel.setMuted(it) },
+                        onThankYou = { viewModel.setThankYouMessage(it) },
+                        onEndingNote = { viewModel.setEndingNote(it) },
+                        onSpeechRate = { viewModel.setSpeechRate(it) },
+                        onSpeechPitch = { viewModel.setSpeechPitch(it) },
+                        onTest = { viewModel.testAnnouncement() },
+                        onOpenPaymentAnnouncement = { navController.navigate("payment-announcement") }
+                    )
+                }
             }
 
             composable("payment-announcement") {
-                PaymentAnnouncementScreen(
-                    settings = settings,
-                    voices = ttsVoices,
-                    onBack = { navController.popBackStack() },
-                    onMerchantEnabled = { viewModel.setMerchantEnabled(it) },
-                    onShopName = { viewModel.setShopName(it) },
-                    onOpeningSentence = { viewModel.setOpeningSentence(it) },
-                    onPaymentTemplate = { viewModel.setPaymentTemplate(it) },
-                    onEndingSentence = { viewModel.setEndingSentence(it) },
-                    onAmountFormat = { viewModel.setAmountFormat(it) },
-                    onLanguage = { viewModel.setLanguage(it) },
-                    onVoiceName = { viewModel.setVoiceName(it) },
-                    onSpeechRate = { viewModel.setSpeechRate(it) },
-                    onSpeechPitch = { viewModel.setSpeechPitch(it) },
-                    onTestMerchant = { viewModel.testMerchantAnnouncement() },
-                    onRefreshVoices = { viewModel.refreshTtsVoices() }
-                )
+                Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                    PaymentAnnouncementScreen(
+                        settings = settings,
+                        voices = ttsVoices,
+                        onBack = { navController.popBackStack() },
+                        onMerchantEnabled = { viewModel.setMerchantEnabled(it) },
+                        onShopName = { viewModel.setShopName(it) },
+                        onOpeningSentence = { viewModel.setOpeningSentence(it) },
+                        onPaymentTemplate = { viewModel.setPaymentTemplate(it) },
+                        onEndingSentence = { viewModel.setEndingSentence(it) },
+                        onAmountFormat = { viewModel.setAmountFormat(it) },
+                        onLanguage = { viewModel.setLanguage(it) },
+                        onVoiceName = { viewModel.setVoiceName(it) },
+                        onSpeechRate = { viewModel.setSpeechRate(it) },
+                        onSpeechPitch = { viewModel.setSpeechPitch(it) },
+                        onTestMerchant = { viewModel.testMerchantAnnouncement() },
+                        onRefreshVoices = { viewModel.refreshTtsVoices() }
+                    )
+                }
             }
 
             composable("apps") {
-                AppControlsScreen(
-                    settings = settings,
-                    customApps = customApps,
-                    onBack = { navController.popBackStack() },
-                    onAppEnabled = { pkg, enabled -> viewModel.setAppEnabled(pkg, enabled) },
-                    onAddCustomApp = { pkg, name -> viewModel.addCustomApp(pkg, name) },
-                    onRemoveCustomApp = { viewModel.removeCustomApp(it) }
-                )
+                Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                    AppControlsScreen(
+                        settings = settings,
+                        customApps = customApps,
+                        onBack = { navController.popBackStack() },
+                        onAppEnabled = { pkg, enabled -> viewModel.setAppEnabled(pkg, enabled) },
+                        onAddCustomApp = { pkg, name -> viewModel.addCustomApp(pkg, name) },
+                        onRemoveCustomApp = { viewModel.removeCustomApp(it) }
+                    )
+                }
             }
 
             composable("reports") {
-                ReportsScreen(
-                    transactions = transactions,
-                    onShare = { text -> shareText(context, text) },
-                    onBack = { navController.popBackStack() }
-                )
+                Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                    ReportsScreen(
+                        transactions = transactions,
+                        onShare = { text -> shareText(context, text) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
             }
 
             composable("team") {
-                TeamScreen(
-                    staff = staff,
-                    onAdd = { name, phone, role -> viewModel.addStaff(name, phone, role) },
-                    onRemove = { viewModel.removeStaff(it) },
-                    onBack = { navController.popBackStack() }
-                )
+                Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                    TeamScreen(
+                        staff = staff,
+                        onAdd = { name, phone, role -> viewModel.addStaff(name, phone, role) },
+                        onRemove = { viewModel.removeStaff(it) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
             }
 
             composable("update") {
-                UpdateScreen(
-                    state = updateState,
-                    installAllowed = installAllowed,
-                    onBack = { navController.popBackStack() },
-                    onCheck = { viewModel.checkForUpdates() },
-                    onDownload = { viewModel.downloadUpdate() },
-                    onInstall = { viewModel.installUpdate() },
-                    onOpenInstallSettings = { viewModel.openInstallPermissionSettings() },
-                    onDismiss = { viewModel.dismissUpdate() }
-                )
+                Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                    UpdateScreen(
+                        state = updateState,
+                        installAllowed = installAllowed,
+                        onBack = { navController.popBackStack() },
+                        onCheck = { viewModel.checkForUpdates() },
+                        onDownload = { viewModel.downloadUpdate() },
+                        onInstall = { viewModel.installUpdate() },
+                        onOpenInstallSettings = { viewModel.openInstallPermissionSettings() },
+                        onDismiss = { viewModel.dismissUpdate() }
+                    )
+                }
             }
 
             composable("about") {
-                AboutScreen(
-                    onBack = { navController.popBackStack() },
-                    signerSha256 = signerSha256
-                )
+                Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                    AboutScreen(
+                        onBack = { navController.popBackStack() },
+                        signerSha256 = signerSha256
+                    )
+                }
             }
         }
+        }
+    }
+
+    // Encrypted .enc backup verification dialog
+    verifiedBackupDialog?.let { summary ->
+        AlertDialog(
+            onDismissRequest = { verifiedBackupDialog = null },
+            containerColor = CardWhite,
+            title = {
+                Text(
+                    text = "Encrypted Backup Verified ✓",
+                    fontWeight = FontWeight.Bold,
+                    color = EmeraldGreen
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Decrypted locally using your device's Android Keystore AES-256-GCM key.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateSecondary
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "File: ${summary.fileName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SlatePrimary
+                    )
+                    if (summary.shopName.isNotBlank()) {
+                        Text(
+                            text = "Shop: ${summary.shopName}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlatePrimary
+                        )
+                    }
+                    Text(
+                        text = "Payments: ${summary.transactionCount} • Total: ${summary.totalAmountText}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = NavyDeep
+                    )
+                    Text(
+                        text = "Saved: ${summary.exportedAtReadable}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateSecondary
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { verifiedBackupDialog = null }) {
+                    Text("Done", color = NavyDeep, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    // Clean Update Available Dialog (zero raw URLs or developer jargon)
+    val availableUpdate = updateState as? UpdateState.Available
+    if (availableUpdate != null && dismissedUpdateTag != availableUpdate.release.versionName) {
+        AlertDialog(
+            onDismissRequest = { dismissedUpdateTag = availableUpdate.release.versionName },
+            containerColor = CardWhite,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = NavyDeep,
+                        border = BorderStroke(1.dp, CardBorder),
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_brand_logo),
+                            contentDescription = "Sound Box India icon",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "New Update Available!",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = SlatePrimary
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = EmeraldSoft,
+                            border = BorderStroke(1.dp, EmeraldBorder)
+                        ) {
+                            Text(
+                                text = "v${availableUpdate.release.versionName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = EmeraldGreen,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = availableUpdate.release.notes.ifBlank {
+                            "A newer version of Sound Box India is ready with the latest improvements."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlatePrimary
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    SaffronButton(
+                        text = "Download & Install",
+                        onClick = {
+                            dismissedUpdateTag = availableUpdate.release.versionName
+                            viewModel.downloadUpdate()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dialog_download_install_button")
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { dismissedUpdateTag = availableUpdate.release.versionName }) {
+                    Text("Later", color = SlateSecondary, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 }
 
@@ -449,6 +974,125 @@ private fun NavHostController.go(route: String) {
         popUpTo(graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
         restoreState = true
+    }
+}
+
+private fun exportPdfReport(
+    context: Context,
+    shopName: String,
+    periodTitle: String,
+    transactions: List<Transaction>,
+    onSaved: () -> Unit = {}
+) {
+    val result = PdfReportGenerator.generateReportPdf(context, shopName, periodTitle, transactions)
+    result.onSuccess { uri ->
+        onSaved()
+        Toast.makeText(context, "Saved PDF to Documents/SoundBoxIndia", Toast.LENGTH_SHORT).show()
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "Sound Box India — $periodTitle")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            context.startActivity(Intent.createChooser(intent, "Share PDF Report"))
+        } catch (error: RuntimeException) {
+            AppLog.warn("pdf", "No activity accepted PDF share", error)
+        }
+    }.onFailure { error ->
+        AppLog.warn("pdf", "PDF generation failed", error)
+        Toast.makeText(context, "Could not create PDF report", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun exportCsvReport(
+    context: Context,
+    csv: String,
+    onSaved: () -> Unit = {}
+) {
+    val saved = LocalStorageManager.saveCsvReport(context, csv)
+    saved.onSuccess { uri ->
+        onSaved()
+        Toast.makeText(context, "Saved CSV to Documents/SoundBoxIndia", Toast.LENGTH_SHORT).show()
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "Sound Box India — Transactions CSV")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            context.startActivity(Intent.createChooser(intent, "Share CSV Report"))
+        } catch (error: RuntimeException) {
+            AppLog.warn("csv", "No activity accepted CSV share", error)
+            shareText(context, csv)
+        }
+    }.onFailure {
+        shareText(context, csv)
+    }
+}
+
+private fun openSavedLocalFile(context: Context, file: SavedLocalFile) {
+    val viewIntent = LocalStorageManager.buildOpenFileIntent(file)
+    try {
+        context.startActivity(Intent.createChooser(viewIntent, "Open ${file.name}"))
+    } catch (error: RuntimeException) {
+        AppLog.warn("storage", "No viewer for ${file.name}, falling back to share", error)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = file.mimeType
+            putExtra(Intent.EXTRA_STREAM, file.uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            context.startActivity(Intent.createChooser(shareIntent, "Share ${file.name}"))
+        } catch (shareErr: RuntimeException) {
+            Toast.makeText(
+                context,
+                "Saved at Documents/SoundBoxIndia/${file.name}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+}
+
+private fun saveHighResQrStandee(
+    context: Context,
+    upiId: String,
+    shopName: String,
+    shareAfterSave: Boolean,
+    onSaved: () -> Unit = {}
+) {
+    val pngBytes = UpiQrGenerator.generatePrintableStandeePng(upiId, shopName)
+    if (pngBytes == null) {
+        Toast.makeText(context, "Please enter a valid UPI ID first", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val safeShop = shopName.trim().replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').take(24)
+    val fileName = if (safeShop.isNotBlank()) "QR_${safeShop}.png" else "SoundBox_Shop_QR.png"
+    val saved = LocalStorageManager.saveQrStandeePng(context, pngBytes, fileName)
+    saved.onSuccess { uri ->
+        onSaved()
+        if (shareAfterSave) {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "${shopName.ifBlank { "Shop" }} — UPI Payment QR")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            try {
+                context.startActivity(Intent.createChooser(intent, "Share Shop Payment QR"))
+            } catch (error: RuntimeException) {
+                AppLog.warn("qr", "No activity accepted QR share", error)
+                Toast.makeText(context, "High-Res QR saved to Pictures/SoundBoxIndia", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(
+                context,
+                "High-Res QR saved to Pictures/SoundBoxIndia & Documents/SoundBoxIndia",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }.onFailure {
+        Toast.makeText(context, "Could not save QR image right now", Toast.LENGTH_SHORT).show()
     }
 }
 

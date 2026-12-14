@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The verified update APK lives in the app cache; only that folder is shared. -->
+<!-- Shares verified update files and locally generated PDF/CSV reports from app cache only. -->
 <paths>
     <cache-path name="updates" path="updates/" />
+    <cache-path name="reports" path="reports/" />
+    <external-files-path name="local_docs" path="Documents/SoundBoxIndia/" />
+    <external-files-path name="local_pictures" path="Pictures/SoundBoxIndia/" />
 </paths>

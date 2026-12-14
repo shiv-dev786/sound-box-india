@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@mipmap/ic_launcher*,@drawable/ic_launcher*,@drawable/ic_brand_logo,@drawable/ic_notification,@font/inter,@font/plus_jakarta_sans,@xml/backup_rules,@xml/data_extraction_rules,@xml/network_security_config,@xml/update_paths" />

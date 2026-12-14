@@ -2,29 +2,41 @@ package dev.soundbox.local.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.soundbox.local.core.common.AppLog
 import dev.soundbox.local.core.model.AmountFormat
+import dev.soundbox.local.core.model.AnnouncementBlock
+import dev.soundbox.local.core.model.AnnouncementPreset
 import dev.soundbox.local.core.model.AppSettings
 import dev.soundbox.local.core.model.Language
 import dev.soundbox.local.core.model.ThemeMode
+import dev.soundbox.local.core.model.VoiceGender
 import dev.soundbox.local.core.security.SecretBox
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import java.io.IOException
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "soundbox_settings"
+    name = "soundbox_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { error ->
+        AppLog.warn("settings", "Corrupted settings file replaced with safe defaults", error)
+        emptyPreferences()
+    }
 )
 
 class SettingsRepository(private val context: Context) {
@@ -42,78 +54,102 @@ class SettingsRepository(private val context: Context) {
         val DISABLED_APPS = stringSetPreferencesKey("disabled_apps")
         val SPEECH_RATE = floatPreferencesKey("speech_rate")
         val SPEECH_PITCH = floatPreferencesKey("speech_pitch")
-        // Merchant payment announcement settings (templates are encrypted like other voice text).
         val MERCHANT_ENABLED = booleanPreferencesKey("merchant_enabled")
         val SHOP_NAME = stringPreferencesKey("shop_name")
+        val SHOP_LOCATION = stringPreferencesKey("shop_location")
+        val MERCHANT_UPI_ID = stringPreferencesKey("merchant_upi_id")
         val OPENING_SENTENCE = stringPreferencesKey("opening_sentence")
         val PAYMENT_TEMPLATE = stringPreferencesKey("payment_template")
         val ENDING_SENTENCE = stringPreferencesKey("ending_sentence")
         val AMOUNT_FORMAT = stringPreferencesKey("amount_format")
         val VOICE_NAME = stringPreferencesKey("voice_name")
+        val ANNOUNCEMENT_VOLUME = intPreferencesKey("announcement_volume")
+        val ULTRA_LOUD_MODE = booleanPreferencesKey("ultra_loud_mode")
+        val VOICE_GENDER = stringPreferencesKey("voice_gender")
+        val LAST_TESTED_AT = longPreferencesKey("last_tested_at")
+        val ANNOUNCEMENT_PRESET = stringPreferencesKey("announcement_preset")
+        val CUSTOM_BLOCK_ORDER = stringPreferencesKey("custom_block_order")
+        val ENABLED_BLOCKS = stringPreferencesKey("enabled_blocks")
+        val SHARE_ANON_USAGE = booleanPreferencesKey("share_anonymous_usage")
+        val PERSONALISED_EXP = booleanPreferencesKey("personalised_experience")
+        val DEVICE_ONLY_BACKUP = booleanPreferencesKey("device_only_backup")
+        val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
 
-        /** QR-only preference removed by older releases; kept solely to delete it once. */
         val LEGACY_UPI_ID = stringPreferencesKey("upi_id")
     }
 
     val settings: Flow<AppSettings> = context.settingsDataStore.data
         .catch { error ->
-            if (error is IOException) {
-                // Fail CLOSED on read error: do not restore a user-disabled control to a permissive
-                // default. Keep payment processing OFF and speech muted; persisted values are not
-                // overwritten on disk. A fresh/empty store (no error) still uses normal defaults.
-                emit(
-                    emptyPreferences().toMutablePreferences().apply {
-                        this[Keys.ALERTS_ENABLED] = false
-                        this[Keys.MUTED] = true
-                        this[Keys.MERCHANT_ENABLED] = false
-                    }
-                )
-            } else {
-                throw error
-            }
+            if (error is CancellationException) throw error
+            AppLog.warn("settings", "Failed to read settings DataStore; using safe defaults", error)
+            emit(emptyPreferences())
         }
         .map { prefs ->
-            AppSettings(
-                profileName = SecretBox.read(prefs[Keys.PROFILE_NAME].orEmpty())
-                    .take(MAX_PROFILE_NAME),
-                language = Language.fromCode(prefs[Keys.LANGUAGE]),
-                theme = runCatching {
-                    ThemeMode.valueOf(prefs[Keys.THEME] ?: ThemeMode.DARK.name)
-                }.getOrDefault(ThemeMode.DARK),
-                muted = prefs[Keys.MUTED] ?: false,
-                alertsEnabled = prefs[Keys.ALERTS_ENABLED] ?: true,
-                smsMode = prefs[Keys.SMS_MODE] ?: false,
-                endingNote = SecretBox.read(prefs[Keys.ENDING_NOTE].orEmpty()).take(MAX_NOTE),
-                thankYouMessage = SecretBox.read(prefs[Keys.THANK_YOU].orEmpty()).take(MAX_NOTE),
-                onboardingComplete = prefs[Keys.ONBOARDING] ?: false,
-                disabledApps = prefs[Keys.DISABLED_APPS].orEmpty(),
-                speechRate = (prefs[Keys.SPEECH_RATE] ?: AppSettings.DEFAULT_SPEECH_RATE)
-                    .coerceIn(AppSettings.MIN_SPEECH, AppSettings.MAX_SPEECH),
-                speechPitch = (prefs[Keys.SPEECH_PITCH] ?: AppSettings.DEFAULT_SPEECH_PITCH)
-                    .coerceIn(AppSettings.MIN_SPEECH, AppSettings.MAX_SPEECH),
-                merchantEnabled = prefs[Keys.MERCHANT_ENABLED] ?: true,
-                shopName = SecretBox.read(prefs[Keys.SHOP_NAME].orEmpty()).take(MAX_SHOP_NAME),
-                openingSentence = SecretBox.read(prefs[Keys.OPENING_SENTENCE].orEmpty())
-                    .take(MAX_NOTE),
-                paymentTemplate = SecretBox.read(prefs[Keys.PAYMENT_TEMPLATE].orEmpty())
-                    .take(MAX_TEMPLATE),
-                endingSentence = SecretBox.read(prefs[Keys.ENDING_SENTENCE].orEmpty())
-                    .take(MAX_NOTE),
-                amountFormat = AmountFormat.fromCode(prefs[Keys.AMOUNT_FORMAT]),
-                voiceName = prefs[Keys.VOICE_NAME].orEmpty().take(MAX_VOICE_NAME)
-            )
+            runCatching {
+                AppSettings(
+                    profileName = SecretBox.read(prefs[Keys.PROFILE_NAME].orEmpty())
+                        .take(MAX_PROFILE_NAME),
+                    language = prefs[Keys.LANGUAGE]?.let(Language::fromCode) ?: Language.HINDI,
+                    theme = runCatching {
+                        ThemeMode.valueOf(prefs[Keys.THEME] ?: ThemeMode.LIGHT.name)
+                    }.getOrDefault(ThemeMode.LIGHT),
+                    muted = prefs[Keys.MUTED] ?: false,
+                    alertsEnabled = prefs[Keys.ALERTS_ENABLED] ?: true,
+                    smsMode = prefs[Keys.SMS_MODE] ?: false,
+                    endingNote = SecretBox.read(prefs[Keys.ENDING_NOTE].orEmpty()).take(MAX_NOTE),
+                    thankYouMessage = SecretBox.read(prefs[Keys.THANK_YOU].orEmpty()).take(MAX_NOTE),
+                    onboardingComplete = prefs[Keys.ONBOARDING] ?: false,
+                    disabledApps = prefs[Keys.DISABLED_APPS].orEmpty(),
+                    speechRate = (prefs[Keys.SPEECH_RATE] ?: AppSettings.DEFAULT_SPEECH_RATE)
+                        .coerceIn(AppSettings.MIN_SPEECH, AppSettings.MAX_SPEECH),
+                    speechPitch = (prefs[Keys.SPEECH_PITCH] ?: AppSettings.DEFAULT_SPEECH_PITCH)
+                        .coerceIn(AppSettings.MIN_SPEECH, AppSettings.MAX_SPEECH),
+                    merchantEnabled = prefs[Keys.MERCHANT_ENABLED] ?: true,
+                    shopName = SecretBox.read(prefs[Keys.SHOP_NAME].orEmpty()).take(MAX_SHOP_NAME),
+                    shopLocation = SecretBox.read(prefs[Keys.SHOP_LOCATION].orEmpty()).take(MAX_SHOP_NAME),
+                    upiId = SecretBox.read(prefs[Keys.MERCHANT_UPI_ID].orEmpty()).take(MAX_UPI_ID),
+                    openingSentence = SecretBox.read(prefs[Keys.OPENING_SENTENCE].orEmpty())
+                        .take(MAX_NOTE),
+                    paymentTemplate = SecretBox.read(prefs[Keys.PAYMENT_TEMPLATE].orEmpty())
+                        .take(MAX_TEMPLATE),
+                    endingSentence = SecretBox.read(prefs[Keys.ENDING_SENTENCE].orEmpty())
+                        .take(MAX_NOTE),
+                    amountFormat = AmountFormat.fromCode(prefs[Keys.AMOUNT_FORMAT]),
+                    voiceName = prefs[Keys.VOICE_NAME].orEmpty().take(MAX_VOICE_NAME),
+                    announcementVolume = (prefs[Keys.ANNOUNCEMENT_VOLUME] ?: AppSettings.DEFAULT_VOLUME)
+                        .coerceIn(0, 100),
+                    ultraLoudMode = prefs[Keys.ULTRA_LOUD_MODE] ?: true,
+                    voiceGender = VoiceGender.fromCode(prefs[Keys.VOICE_GENDER]),
+                    lastTestedAt = prefs[Keys.LAST_TESTED_AT] ?: 0L,
+                    announcementPreset = AnnouncementPreset.fromCode(prefs[Keys.ANNOUNCEMENT_PRESET]),
+                    customBlockOrder = AnnouncementBlock.parseOrder(prefs[Keys.CUSTOM_BLOCK_ORDER]),
+                    enabledBlocks = AnnouncementBlock.parseEnabled(prefs[Keys.ENABLED_BLOCKS]),
+                    shareAnonymousUsage = prefs[Keys.SHARE_ANON_USAGE] ?: false,
+                    personalisedExperience = prefs[Keys.PERSONALISED_EXP] ?: false,
+                    deviceOnlyBackup = prefs[Keys.DEVICE_ONLY_BACKUP] ?: true,
+                    appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false
+                )
+            }.getOrElse { error ->
+                AppLog.warn("settings", "Settings mapping error; falling back to defaults", error)
+                AppSettings()
+            }
         }
-        // Keystore-backed decryption of profile/voice values must never run on the UI thread.
         .flowOn(Dispatchers.IO)
 
-    suspend fun current(): AppSettings = settings.first()
+    suspend fun current(): AppSettings = try {
+        withTimeoutOrNull(READ_TIMEOUT_MS) { settings.first() } ?: AppSettings()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        AppLog.warn("settings", "Could not read current settings; returning defaults", t)
+        AppSettings()
+    }
 
     suspend fun setProfileName(value: String) =
         edit { it[Keys.PROFILE_NAME] = SecretBox.write(value.trim().take(MAX_PROFILE_NAME)) }
 
-    /** Idempotent removal of the QR-only UPI ID written by older builds. */
-    suspend fun purgeLegacyQrData() {
-        context.settingsDataStore.edit { prefs -> prefs.remove(Keys.LEGACY_UPI_ID) }
+    suspend fun purgeLegacyQrData() = edit { prefs ->
+        prefs.remove(Keys.LEGACY_UPI_ID)
     }
 
     suspend fun setLanguage(value: Language) = edit { it[Keys.LANGUAGE] = value.code }
@@ -152,6 +188,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setShopName(value: String) =
         edit { it[Keys.SHOP_NAME] = SecretBox.write(value.trim().take(MAX_SHOP_NAME)) }
 
+    suspend fun setShopLocation(value: String) =
+        edit { it[Keys.SHOP_LOCATION] = SecretBox.write(value.trim().take(MAX_SHOP_NAME)) }
+
+    suspend fun setUpiId(value: String) =
+        edit { it[Keys.MERCHANT_UPI_ID] = SecretBox.write(value.trim().take(MAX_UPI_ID)) }
+
     suspend fun setOpeningSentence(value: String) =
         edit { it[Keys.OPENING_SENTENCE] = SecretBox.write(value.trim().take(MAX_NOTE)) }
 
@@ -164,37 +206,70 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAmountFormat(value: AmountFormat) =
         edit { it[Keys.AMOUNT_FORMAT] = value.code }
 
-    /** Voice names are Android system identifiers, not sensitive data, so they stay unencrypted. */
     suspend fun setVoiceName(value: String) =
         edit { it[Keys.VOICE_NAME] = value.trim().take(MAX_VOICE_NAME) }
 
-    suspend fun reset() {
-        context.settingsDataStore.edit { it.clear() }
-    }
+    suspend fun setAnnouncementVolume(value: Int) =
+        edit { it[Keys.ANNOUNCEMENT_VOLUME] = value.coerceIn(0, 100) }
 
-    /**
-     * Idempotent upgrade of values written by older builds in plaintext. Already-sealed
-     * envelopes are left unchanged by [SecretBox.write].
-     */
-    suspend fun encryptSensitiveValues() {
-        context.settingsDataStore.edit { prefs ->
-            listOf(
-                Keys.PROFILE_NAME, Keys.THANK_YOU, Keys.ENDING_NOTE,
-                Keys.SHOP_NAME, Keys.OPENING_SENTENCE, Keys.PAYMENT_TEMPLATE, Keys.ENDING_SENTENCE
-            ).forEach { key ->
-                val stored = prefs[key].orEmpty()
-                if (stored.isNotEmpty()) prefs[key] = SecretBox.write(stored)
-            }
+    suspend fun setUltraLoudMode(value: Boolean) =
+        edit { it[Keys.ULTRA_LOUD_MODE] = value }
+
+    suspend fun setVoiceGender(value: VoiceGender) =
+        edit { it[Keys.VOICE_GENDER] = value.code }
+
+    suspend fun setLastTestedAt(timestampMs: Long) =
+        edit { it[Keys.LAST_TESTED_AT] = timestampMs }
+
+    suspend fun setAnnouncementPreset(preset: AnnouncementPreset) =
+        edit { it[Keys.ANNOUNCEMENT_PRESET] = preset.code }
+
+    suspend fun setCustomBlockOrder(order: List<AnnouncementBlock>) =
+        edit { it[Keys.CUSTOM_BLOCK_ORDER] = AnnouncementBlock.serializeOrder(order) }
+
+    suspend fun setEnabledBlocks(enabled: Set<AnnouncementBlock>) =
+        edit { it[Keys.ENABLED_BLOCKS] = AnnouncementBlock.serializeEnabled(enabled) }
+
+    suspend fun setShareAnonymousUsage(value: Boolean) =
+        edit { it[Keys.SHARE_ANON_USAGE] = value }
+
+    suspend fun setPersonalisedExperience(value: Boolean) =
+        edit { it[Keys.PERSONALISED_EXP] = value }
+
+    suspend fun setDeviceOnlyBackup(value: Boolean) =
+        edit { it[Keys.DEVICE_ONLY_BACKUP] = value }
+
+    suspend fun setAppLockEnabled(value: Boolean) =
+        edit { it[Keys.APP_LOCK_ENABLED] = value }
+
+    suspend fun reset() = edit { it.clear() }
+
+    suspend fun encryptSensitiveValues() = edit { prefs ->
+        listOf(
+            Keys.PROFILE_NAME, Keys.THANK_YOU, Keys.ENDING_NOTE,
+            Keys.SHOP_NAME, Keys.SHOP_LOCATION, Keys.MERCHANT_UPI_ID,
+            Keys.OPENING_SENTENCE, Keys.PAYMENT_TEMPLATE, Keys.ENDING_SENTENCE
+        ).forEach { key ->
+            val stored = prefs[key].orEmpty()
+            if (stored.isNotEmpty()) prefs[key] = SecretBox.write(stored)
         }
     }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
-        context.settingsDataStore.edit { prefs -> block(prefs) }
+        try {
+            context.settingsDataStore.edit { prefs -> block(prefs) }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            AppLog.warn("settings", "Could not persist settings update", t)
+        }
     }
 
     private companion object {
+        const val READ_TIMEOUT_MS = 5_000L
         const val MAX_PROFILE_NAME = 60
         const val MAX_SHOP_NAME = 60
+        const val MAX_UPI_ID = 80
         const val MAX_NOTE = 200
         const val MAX_TEMPLATE = 300
         const val MAX_VOICE_NAME = 200

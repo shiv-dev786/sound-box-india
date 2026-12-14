@@ -4,7 +4,20 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Monochrome ₹ rupee symbol + symmetric soundwaves for Android status bar notification -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M3,9 L3,15 L7,15 L12,19 L12,5 L7,9 Z" />
+        android:pathData="M9,5.5H15.8L15,7.3H13.3C13.8,7.9 14.1,8.6 14.2,9.4H15.8L15,11.1H14.1C13.7,12.9 12.2,14.1 10.2,14.2L14.5,19H12L8.3,14.5V12.8H10.1C11.3,12.8 12.1,12.1 12.3,11.1H8.3L9,9.4H12.2C11.9,8.3 11.1,7.6 9.9,7.3H8.3L9,5.5Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M6.2,8.5 C4.8,10.5 4.8,13.5 6.2,15.5 M3.8,6.8 C1.8,10.0 1.8,14.0 3.8,17.2" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M17.8,8.5 C19.2,10.5 19.2,13.5 17.8,15.5 M20.2,6.8 C22.2,10.0 22.2,14.0 20.2,17.2" />
 </vector>

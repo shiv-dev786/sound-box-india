@@ -1,5 +1,6 @@
 package dev.soundbox.local.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,39 +16,38 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.soundbox.local.R
+import dev.soundbox.local.ui.theme.InfoBlueBg
+import dev.soundbox.local.ui.theme.InfoBlueBorder
+import dev.soundbox.local.ui.theme.InfoBlueText
+import dev.soundbox.local.ui.theme.SlatePrimary
 
-/**
- * Bilingual warning shown wherever payment amounts are presented. The alert is derived from
- * notifications, so it must never be treated as proof that money reached the bank account.
- */
 @Composable
 fun PaymentVerificationDisclaimer(modifier: Modifier = Modifier) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.tertiaryContainer
-        )
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = InfoBlueBg),
+        border = BorderStroke(1.dp, InfoBlueBorder)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Text(
                 text = stringResource(R.string.disclaimer_title),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onTertiaryContainer
+                color = InfoBlueText
             )
             Text(
                 text = stringResource(R.string.disclaimer_en),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onTertiaryContainer
+                color = SlatePrimary
             )
             Text(
                 text = stringResource(R.string.disclaimer_hi),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onTertiaryContainer
+                color = SlatePrimary
             )
         }
     }

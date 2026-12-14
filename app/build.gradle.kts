@@ -22,8 +22,8 @@ val hasReleaseKeystore = keystorePropertiesFile.isFile &&
 //   soundbox.update.githubOwner=<owner>
 //   soundbox.update.githubRepo=<repo>
 // An empty value disables the updater with a clear message instead of guessing a URL.
-fun updateRepoProperty(name: String): String =
-    (providers.gradleProperty(name).orNull ?: "")
+fun updateRepoProperty(name: String, defaultValue: String): String =
+    (providers.gradleProperty(name).orNull ?: defaultValue)
         .trim()
         .replace("\\", "\\\\")
         .replace("\"", "\\\"")
@@ -34,14 +34,13 @@ android {
 
     defaultConfig {
         applicationId = "dev.soundbox.local"
-        minSdk = 31
-        targetSdk = 36
-        // Version policy: versionName stays exactly "1.0"; versionCode increments for every APK.
-        versionCode = 3
-        versionName = "1.0"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = 2
+        versionName = "1.0.0"
 
-        buildConfigField("String", "UPDATE_GITHUB_OWNER", "\"${updateRepoProperty("soundbox.update.githubOwner")}\"")
-        buildConfigField("String", "UPDATE_GITHUB_REPO", "\"${updateRepoProperty("soundbox.update.githubRepo")}\"")
+        buildConfigField("String", "UPDATE_GITHUB_OWNER", "\"${updateRepoProperty("soundbox.update.githubOwner", "shiv-dev786")}\"")
+        buildConfigField("String", "UPDATE_GITHUB_REPO", "\"${updateRepoProperty("soundbox.update.githubRepo", "sound-box-india")}\"")
     }
 
     signingConfigs {
@@ -126,9 +125,12 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.navigation:navigation-compose:2.9.0")
+    implementation("com.google.zxing:core:3.5.3")
 
     implementation("androidx.datastore:datastore-preferences:1.1.7")
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     // Structured local history. Room ships consumer ProGuard rules; encryption of sensitive

@@ -9,17 +9,15 @@ import androidx.core.net.toUri
 import java.io.File
 
 /**
- * Hands a verified APK to Android's official package installer.
- *
- * There is deliberately no silent-install path: the user sees the system installer and must
- * confirm. Install permission is checked first so the UI can send the user to the right screen.
+ * Hands a downloaded APK directly to Android's official package installer via [FileProvider],
+ * falling back cleanly to the HTTPS release link only if the system cannot open the installer.
  */
 object ApkInstaller {
 
     private const val APK_MIME = "application/vnd.android.package-archive"
 
     fun canInstall(context: Context): Boolean =
-        context.packageManager.canRequestPackageInstalls()
+        runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
 
     fun unknownSourcesIntent(context: Context): Intent =
         Intent(
@@ -27,12 +25,9 @@ object ApkInstaller {
             "package:${context.packageName}".toUri()
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    fun install(context: Context, apk: File): Result<Unit> = runCatching {
+    fun install(context: Context, apk: File, fallbackUrl: String? = null): Result<Unit> = runCatching {
         if (!apk.isFile) {
-            throw UpdateException("The verified update file is no longer available. Download it again.")
-        }
-        if (!canInstall(context)) {
-            throw UpdateException("Allow installs from this app, then try again.")
+            throw UpdateException("Update file is no longer available. Please download again.")
         }
         val uri: Uri = FileProvider.getUriForFile(
             context,
@@ -42,9 +37,31 @@ object ApkInstaller {
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, APK_MIME)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (intent.resolveActivity(context.packageManager) == null) {
-            throw UpdateException("No package installer is available on this device.")
+
+        val launchedInstaller = runCatching {
+            if (intent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(intent)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+
+        if (!launchedInstaller) {
+            if (!fallbackUrl.isNullOrBlank() && UpdateLogic.isAllowedHttpsUrl(fallbackUrl)) {
+                openDownloadInBrowser(context, fallbackUrl).getOrThrow()
+            } else {
+                throw UpdateException("Please allow installation from this device to continue.")
+            }
         }
-        context.startActivity(intent)
+    }
+
+    fun openDownloadInBrowser(context: Context, httpsUrl: String): Result<Unit> = runCatching {
+        if (!UpdateLogic.isAllowedHttpsUrl(httpsUrl)) {
+            throw UpdateException("Unable to open update right now.")
+        }
+        val browserIntent = Intent(Intent.ACTION_VIEW, httpsUrl.toUri())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(browserIntent)
     }
 }

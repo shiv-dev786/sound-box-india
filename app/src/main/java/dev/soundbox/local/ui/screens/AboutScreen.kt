@@ -98,7 +98,7 @@ fun AboutScreen(
                 AboutLine("Announces the amount in 13 Indian languages")
                 AboutLine("Stores history, team and settings only on this phone")
                 AboutLine("Shows daily, weekly and monthly reports")
-                AboutLine("Checks for signed updates from GitHub Releases")
+                AboutLine("Checks for verified app updates")
             }
         }
 

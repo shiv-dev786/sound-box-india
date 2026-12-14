@@ -20,12 +20,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.soundbox.local.ui.theme.GlassSurface
-import dev.soundbox.local.ui.theme.NeonCyan
-import dev.soundbox.local.ui.theme.TextPrimary
-import dev.soundbox.local.ui.theme.TextSecondary
+import dev.soundbox.local.ui.theme.CardWhite
+import dev.soundbox.local.ui.theme.DangerRed
+import dev.soundbox.local.ui.theme.NavyDeep
+import dev.soundbox.local.ui.theme.SlatePrimary
+import dev.soundbox.local.ui.theme.SlateSecondary
 
-/** Glass card with an optional heading, shared by the functional screens. */
 @Composable
 fun SectionCard(
     modifier: Modifier = Modifier,
@@ -33,20 +33,20 @@ fun SectionCard(
     subtitle: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    GlassCard(modifier = modifier, contentPadding = 18.dp) {
+    GlassCard(modifier = modifier, contentPadding = 16.dp) {
         if (title != null) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = TextPrimary
+                color = SlatePrimary
             )
             if (subtitle != null) {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    color = SlateSecondary
                 )
             }
             Spacer(Modifier.height(12.dp))
@@ -65,7 +65,7 @@ fun EmptyState(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 36.dp),
+            .padding(vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -74,12 +74,12 @@ fun EmptyState(
             text = title,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
-            color = TextPrimary
+            color = SlatePrimary
         )
         Text(
             text = message,
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
+            color = SlateSecondary,
             textAlign = TextAlign.Center
         )
     }
@@ -95,19 +95,19 @@ fun ConfirmDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GlassSurface,
-        titleContentColor = TextPrimary,
-        textContentColor = TextSecondary,
-        title = { Text(title) },
+        containerColor = CardWhite,
+        titleContentColor = SlatePrimary,
+        textContentColor = SlateSecondary,
+        title = { Text(title, fontWeight = FontWeight.Bold) },
         text = { Text(message) },
         confirmButton = {
             TextButton(onClick = {
                 onConfirm()
                 onDismiss()
-            }) { Text(confirmLabel, color = MaterialTheme.colorScheme.error) }
+            }) { Text(confirmLabel, color = DangerRed, fontWeight = FontWeight.SemiBold) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = NeonCyan) }
+            TextButton(onClick = onDismiss) { Text("Cancel", color = NavyDeep) }
         }
     )
 }
@@ -117,7 +117,7 @@ fun LabeledValue(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
-    valueColor: Color = TextPrimary
+    valueColor: Color = SlatePrimary
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -127,7 +127,7 @@ fun LabeledValue(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary
+            color = SlateSecondary
         )
         Text(
             text = value,

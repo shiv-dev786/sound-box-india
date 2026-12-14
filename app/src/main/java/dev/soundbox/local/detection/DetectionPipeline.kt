@@ -6,6 +6,7 @@ import dev.soundbox.local.core.model.AppSettings
 import dev.soundbox.local.core.model.Transaction
 import dev.soundbox.local.core.model.TransactionSource
 import dev.soundbox.local.data.CustomAppRepository
+import dev.soundbox.local.data.LocalStorageManager
 import dev.soundbox.local.data.SettingsRepository
 import dev.soundbox.local.data.TransactionRepository
 import dev.soundbox.local.parsing.Deduplicator
@@ -13,9 +14,13 @@ import dev.soundbox.local.parsing.PaymentParser
 import dev.soundbox.local.tts.AnnouncementQueue
 import dev.soundbox.local.tts.MerchantAnnouncementComposer
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class DetectionPipeline(
     private val context: Context,
@@ -29,6 +34,9 @@ class DetectionPipeline(
 ) {
     private val _lastEvent = MutableStateFlow<String?>(null)
     val lastEvent: StateFlow<String?> = _lastEvent.asStateFlow()
+
+    /** Serializes concurrent notification callbacks so the same payment can never announce twice. */
+    private val recordMutex = Mutex()
 
     /**
      * Cached so the notification path does not hit SQLite for every posted notification.
@@ -124,12 +132,12 @@ class DetectionPipeline(
         source: TransactionSource,
         settingsSnapshot: AppSettings,
         keyPrefix: String
-    ): Boolean {
+    ): Boolean = recordMutex.withLock {
         val key = "$keyPrefix|${amount.stripTrailingZeros().toPlainString()}|" +
             "${payer.lowercase()}|${timestamp / 120_000L}"
         if (!deduplicator.accept(key, timestamp)) {
             _lastEvent.value = "Duplicate ignored"
-            return false
+            return@withLock false
         }
 
         val transaction = Transaction(
@@ -144,24 +152,30 @@ class DetectionPipeline(
         val added = transactions.add(transaction)
         if (added) {
             _lastEvent.value = "₹${amount.stripTrailingZeros().toPlainString()} from $payer ($appName)"
-            // Compose from the settings snapshot taken at detection time. The amount is the
-            // parser's explicitly extracted value; nothing here can invent or alter it.
-            val announcementText = MerchantAnnouncementComposer.compose(
+            val announcementText = MerchantAnnouncementComposer.composeFromSettings(
                 amount = amount,
-                language = settingsSnapshot.language,
-                shopName = settingsSnapshot.shopName,
-                profileName = settingsSnapshot.profileName,
-                openingSentence = settingsSnapshot.openingSentence,
-                paymentTemplate = settingsSnapshot.paymentTemplate,
-                endingSentence = settingsSnapshot.endingSentence,
-                thankYouMessage = settingsSnapshot.thankYouMessage,
-                endingNote = settingsSnapshot.endingNote,
-                amountFormat = settingsSnapshot.amountFormat,
+                settings = settingsSnapshot,
                 appName = appName,
+                payerName = payer,
                 timestampMs = timestamp
             )
             announcements.enqueueText(announcementText, settingsSnapshot.language, amount)
+
+            // Auto-save AES-256-GCM encrypted backup (.enc) inside Documents/SoundBoxIndia/ when enabled (100% offline).
+            if (settingsSnapshot.deviceOnlyBackup) {
+                val snapshotList = (listOf(transaction) + transactions.transactions.value)
+                    .distinctBy { it.transactionId }
+                val activeShop = settingsSnapshot.shopName.ifBlank { settingsSnapshot.profileName }
+                scope.launch(Dispatchers.IO) {
+                    LocalStorageManager.saveEncryptedBackup(
+                        context = context,
+                        transactions = snapshotList,
+                        shopName = activeShop,
+                        upiId = settingsSnapshot.upiId
+                    )
+                }
+            }
         }
-        return added
+        added
     }
 }
