@@ -52,8 +52,7 @@ object MonitorController {
         }.getOrDefault(false)
     }
 
-    fun canMonitor(context: Context, smsMode: Boolean): Boolean =
-        canListen(context) || (smsMode && SmsReceiverController.hasReceiveSmsPermission(context))
+    fun canMonitor(context: Context): Boolean = canListen(context)
 
     fun listenerSettingsIntent(context: Context): Intent =
         Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {

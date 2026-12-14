@@ -104,7 +104,6 @@ fun PrivacyScreen(
     transactionCount: Int,
     storageSizeLabel: String,
     listenerEnabled: Boolean,
-    smsPermissionGranted: Boolean = false,
     batteryExempt: Boolean = true,
     savedFiles: List<SavedLocalFile>,
     updateState: UpdateState,
@@ -517,7 +516,7 @@ fun PrivacyScreen(
 
         // APP PERMISSIONS & BACKGROUND PROTECTION Section
         item(key = "privacy_permissions") {
-            val bankSmsActive = settings.smsMode && smsPermissionGranted
+            val bankSmsActive = settings.smsMode && listenerEnabled
             Column(Modifier.padding(horizontal = 16.dp)) {
                 SectionLabel("Permissions & Background Protection", modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
                 GlassCard(contentPadding = 16.dp) {
@@ -553,13 +552,13 @@ fun PrivacyScreen(
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                text = "Bank SMS Alert Detector",
+                                text = "Bank SMS Notification Backup",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = SlatePrimary
                             )
                             Text(
-                                text = "बैंक मैसेज से पेमेंट अलर्ट • Optional local-only backup (OFF by default)",
+                                text = "बैंक मैसेज नोटिफ़िकेशन बैकअप • Uses Notification Access (no SMS permission)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SlateSecondary
                             )

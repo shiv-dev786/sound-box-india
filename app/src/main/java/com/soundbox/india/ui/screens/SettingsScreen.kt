@@ -113,8 +113,6 @@ fun SettingsScreen(
     listenerEnabled: Boolean,
     listenerConnected: Boolean,
     monitorServiceRunning: Boolean,
-    smsPermissionGranted: Boolean,
-    smsPermissionDeniedMessage: String?,
     batteryExempt: Boolean,
     fullScreenIntentAllowed: Boolean,
     audioOutput: String,
@@ -128,8 +126,7 @@ fun SettingsScreen(
     onEnableMonitoring: () -> Unit,
     onTestSound: () -> Unit,
     onOpenListenerSettings: () -> Unit,
-    onToggleBankSms: (Boolean) -> Unit,
-    onOpenSmsAppSettings: () -> Unit,
+    onToggleBankSmsBackup: (Boolean) -> Unit,
     onOpenBatterySettings: () -> Unit,
     onOpenAppInfoSettings: () -> Unit,
     onToggleAnnouncementSound: (Boolean) -> Unit,
@@ -299,7 +296,7 @@ fun SettingsScreen(
                     listenerEnabled = listenerEnabled,
                     listenerConnected = listenerConnected,
                     monitorServiceRunning = monitorServiceRunning,
-                    smsActive = settings.smsMode && smsPermissionGranted,
+                    smsActive = settings.smsMode && listenerEnabled,
                     audioOutput = audioOutput,
                     lastEvent = lastEvent,
                     onEnableMonitoring = onEnableMonitoring,
@@ -318,12 +315,9 @@ fun SettingsScreen(
                 SettingsPermissionsCard(
                     settings = settings,
                     listenerEnabled = listenerEnabled,
-                    smsPermissionGranted = smsPermissionGranted,
-                    smsPermissionDeniedMessage = smsPermissionDeniedMessage,
                     batteryExempt = batteryExempt,
                     onOpenListenerSettings = onOpenListenerSettings,
-                    onToggleBankSms = onToggleBankSms,
-                    onOpenSmsAppSettings = onOpenSmsAppSettings,
+                    onToggleBankSmsBackup = onToggleBankSmsBackup,
                     onOpenBatterySettings = onOpenBatterySettings,
                     onOpenAppInfoSettings = onOpenAppInfoSettings
                 )
@@ -639,16 +633,13 @@ private fun StatusInfoRow(label: String, value: String, positive: Boolean) {
 private fun SettingsPermissionsCard(
     settings: AppSettings,
     listenerEnabled: Boolean,
-    smsPermissionGranted: Boolean,
-    smsPermissionDeniedMessage: String?,
     batteryExempt: Boolean,
     onOpenListenerSettings: () -> Unit,
-    onToggleBankSms: (Boolean) -> Unit,
-    onOpenSmsAppSettings: () -> Unit,
+    onToggleBankSmsBackup: (Boolean) -> Unit,
     onOpenBatterySettings: () -> Unit,
     onOpenAppInfoSettings: () -> Unit
 ) {
-    val bankSmsActive = settings.smsMode && smsPermissionGranted
+    val bankSmsBackupActive = settings.smsMode && listenerEnabled
 
     GlassCard(contentPadding = 16.dp) {
         // 1. Notification Access
@@ -665,7 +656,7 @@ private fun SettingsPermissionsCard(
 
         HorizontalDivider(color = CardBorder, modifier = Modifier.padding(vertical = 8.dp))
 
-        // 2. Bank SMS Alert Detector (Default OFF + Runtime Request + App Info Fallback)
+        // 2. Bank SMS Notification Backup (Zero SMS Permissions — Play Protect Safe)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -676,89 +667,48 @@ private fun SettingsPermissionsCard(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(if (bankSmsActive) EmeraldSoft else SurfaceMuted),
+                    .background(if (bankSmsBackupActive) EmeraldSoft else SurfaceMuted),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.Sms,
                     contentDescription = null,
-                    tint = if (bankSmsActive) EmeraldGreen else SlateSecondary,
+                    tint = if (bankSmsBackupActive) EmeraldGreen else SlateSecondary,
                     modifier = Modifier.size(20.dp)
                 )
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Bank SMS Alert Detector",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = SlatePrimary
-                    )
-                }
                 Text(
-                    text = "बैंक मैसेज से पेमेंट अलर्ट • Backup when UPI notifications delay (OFF by default)",
+                    text = "Bank SMS Notification Backup",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = SlatePrimary
+                )
+                Text(
+                    text = "बैंक मैसेज नोटिफ़िकेशन बैकअप • Reads bank credit alerts from Messages notifications (zero SMS permissions, Play Protect safe)",
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateSecondary
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = when {
-                        bankSmsActive -> "Status: Active ✓ (SMS permission allowed)"
-                        smsPermissionGranted -> "Status: Permission Allowed • Toggle OFF"
-                        else -> "Status: OFF • SMS permission requested only when enabled"
+                        bankSmsBackupActive -> "Status: Active ✓ (via Notification Access)"
+                        settings.smsMode -> "Status: Waiting for Notification Access"
+                        else -> "Status: OFF • Uses existing Notification Access only"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (bankSmsActive || smsPermissionGranted) EmeraldGreen else SlateSecondary
+                    color = if (bankSmsBackupActive) EmeraldGreen else SlateSecondary
                 )
             }
             Spacer(Modifier.width(8.dp))
             Box(modifier = Modifier.testTag("bank_sms_detector_switch")) {
                 NeonSwitch(
-                    checked = bankSmsActive,
-                    onCheckedChange = onToggleBankSms,
+                    checked = settings.smsMode,
+                    onCheckedChange = onToggleBankSmsBackup,
                     activeColor = EmeraldGreen
                 )
-            }
-        }
-
-        if (!smsPermissionDeniedMessage.isNullOrBlank() && !smsPermissionGranted) {
-            Spacer(Modifier.height(10.dp))
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = SaffronSoft,
-                border = BorderStroke(1.dp, SaffronBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("sms_permission_denied_banner")
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.Top) {
-                        Icon(
-                            imageVector = Icons.Filled.Warning,
-                            contentDescription = null,
-                            tint = SaffronOrange,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = smsPermissionDeniedMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlatePrimary
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    NeonOutlineButton(
-                        text = "Open App Info → Permissions",
-                        onClick = onOpenSmsAppSettings,
-                        icon = Icons.Filled.Settings,
-                        tint = SaffronOrange,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("open_app_info_sms_permissions_button")
-                    )
-                }
             }
         }
 

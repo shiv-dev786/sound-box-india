@@ -81,14 +81,11 @@ class PaymentMonitorService : Service() {
         container.appScope.launch {
             runCatching {
                 val current = container.settings.current()
-                val smsActive = current.smsMode && SmsReceiverController.hasReceiveSmsPermission(this@PaymentMonitorService)
-                SmsReceiverController.sync(this@PaymentMonitorService, current.smsMode)
-                if (MonitorController.canListen(this@PaymentMonitorService) &&
-                    !PaymentNotificationListener.isConnected.value
-                ) {
+                val canListen = MonitorController.canListen(this@PaymentMonitorService)
+                if (canListen && !PaymentNotificationListener.isConnected.value) {
                     MonitorController.requestRebind(this@PaymentMonitorService)
                 }
-                if (smsActive) {
+                if (canListen && current.smsMode) {
                     val manager = getSystemService(NotificationManager::class.java)
                     manager?.notify(NOTIFICATION_ID, buildNotification(smsFallbackActive = true))
                 }

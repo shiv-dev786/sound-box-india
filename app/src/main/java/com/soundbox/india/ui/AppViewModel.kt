@@ -26,7 +26,6 @@ import com.soundbox.india.data.db.SoundboxDatabase
 import com.soundbox.india.detection.MonitorController
 import com.soundbox.india.detection.PaymentMonitorService
 import com.soundbox.india.detection.PaymentNotificationListener
-import com.soundbox.india.detection.SmsReceiverController
 import com.soundbox.india.tts.MerchantAnnouncementComposer
 import com.soundbox.india.tts.TtsVoiceOption
 import com.soundbox.india.update.UpdateState
@@ -75,9 +74,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _batteryExempt = MutableStateFlow(true)
     val batteryExempt: StateFlow<Boolean> = _batteryExempt.asStateFlow()
-
-    private val _smsPermissionGranted = MutableStateFlow(false)
-    val smsPermissionGranted: StateFlow<Boolean> = _smsPermissionGranted.asStateFlow()
 
     private val _ttsVoices = MutableStateFlow<List<TtsVoiceOption>>(emptyList())
     val ttsVoices: StateFlow<List<TtsVoiceOption>> = _ttsVoices.asStateFlow()
@@ -156,12 +152,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (canListen && !PaymentNotificationListener.isConnected.value) {
             MonitorController.requestRebind(context)
         }
-        val smsGranted = runCatching { SmsReceiverController.hasSmsPermissions(context) }.getOrDefault(false)
-        _smsPermissionGranted.value = smsGranted
-        if (!smsGranted && settings.value.smsMode) {
-            viewModelScope.launch { container.settings.setSmsMode(false) }
-        }
-        SmsReceiverController.sync(context, settings.value.smsMode && smsGranted)
         _batteryExempt.value = runCatching { MonitorController.isIgnoringBatteryOptimizations(context) }.getOrDefault(true)
         _audioOutput.value = runCatching { container.audioOutputLabel() }.getOrDefault("Phone Speaker")
         refreshStorageSize()
@@ -226,9 +216,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startMonitoring() {
         val context = getApplication<Application>()
-        val smsMode = settings.value.smsMode
-        if (!MonitorController.canMonitor(context, smsMode)) return
-        if (MonitorController.canListen(context) && !PaymentNotificationListener.isConnected.value) {
+        if (!MonitorController.canMonitor(context)) return
+        if (!PaymentNotificationListener.isConnected.value) {
             MonitorController.requestRebind(context, force = true)
         }
         MonitorController.start(context)
@@ -270,14 +259,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSmsMode(value: Boolean) = viewModelScope.launch {
         val context = getApplication<Application>()
-        val granted = SmsReceiverController.hasSmsPermissions(context)
-        val effective = value && granted
-        _smsPermissionGranted.value = granted
-        container.settings.setSmsMode(effective)
-        SmsReceiverController.sync(context, effective)
-        if (effective && container.settings.current().alertsEnabled) {
-            MonitorController.start(context)
-        } else if (MonitorController.canListen(context) && container.settings.current().alertsEnabled) {
+        container.settings.setSmsMode(value)
+        if (MonitorController.canListen(context) && container.settings.current().alertsEnabled) {
             MonitorController.start(context)
         }
     }
@@ -531,7 +514,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         container.clearAllData()
         container.settings.reset()
         container.settings.setAlertsEnabled(false)
-        SmsReceiverController.setEnabled(getApplication(), false)
         container.detection.refreshCustomApps()
         refreshStorageSize()
     }

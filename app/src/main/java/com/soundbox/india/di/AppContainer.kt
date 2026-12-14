@@ -12,7 +12,6 @@ import com.soundbox.india.data.db.LegacyDatabaseMigrator
 import com.soundbox.india.data.db.SecurityMaintenance
 import com.soundbox.india.data.db.SoundboxDatabase
 import com.soundbox.india.detection.DetectionPipeline
-import com.soundbox.india.detection.SmsReceiverController
 import com.soundbox.india.parsing.Deduplicator
 import com.soundbox.india.parsing.ParsingConfigLoader
 import com.soundbox.india.parsing.PaymentParser
@@ -142,11 +141,6 @@ class AppContainer(context: Context) {
                 .onFailure { AppLog.warn("init", "DB secret maintenance skipped safely", it) }
 
             withContext(Dispatchers.IO) { purgeLegacyQrFiles() }
-
-            runCatching {
-                val current = settings.current()
-                SmsReceiverController.sync(appContext, current.smsMode)
-            }.onFailure { AppLog.warn("init", "Receiver sync skipped safely", it) }
 
             // Warm the package cache so the first notification is not delayed.
             runCatching { detection.refreshCustomApps() }

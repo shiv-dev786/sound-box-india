@@ -117,7 +117,6 @@ private const val TEST_CLICK_DEBOUNCE_MS = 1_000L
 fun AlertScreen(
     settings: AppSettings,
     listenerEnabled: Boolean,
-    smsPermissionGranted: Boolean = false,
     batteryExempt: Boolean = true,
     fullScreenIntentAllowed: Boolean = true,
     onToggleAnnouncementSound: (Boolean) -> Unit,
@@ -496,7 +495,7 @@ fun AlertScreen(
 
         // Card 1C — Bank SMS Alert Detector (Optional Local Fallback, OFF by Default)
         item(key = "alert_bank_sms_card") {
-            val bankSmsActive = settings.smsMode && smsPermissionGranted
+            val bankSmsActive = settings.smsMode && listenerEnabled
             GlassCard(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 contentPadding = 16.dp
@@ -521,13 +520,13 @@ fun AlertScreen(
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = "Bank SMS Alert Detector",
+                            text = "Bank SMS Notification Backup",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = SlatePrimary
                         )
                         Text(
-                            text = "बैंक मैसेज से पेमेंट अलर्ट",
+                            text = "बैंक मैसेज नोटिफ़िकेशन बैकअप",
                             style = MaterialTheme.typography.bodySmall,
                             color = SlateSecondary
                         )
@@ -562,9 +561,9 @@ fun AlertScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = if (bankSmsActive) {
-                                "Active — reads incoming bank credit SMS locally as backup if GPay/PhonePe notifications are delayed (auto-skips duplicates)."
+                                "Active — reads bank credit alerts from your Messages notifications locally as backup if GPay/PhonePe notifications are delayed (auto-skips duplicates)."
                             } else {
-                                "OFF by default. Turn ON as a 100% local backup if UPI app notifications are missed. SMS permission is requested only when enabled."
+                                "OFF by default. Turn ON as a 100% local backup if UPI app notifications are missed. Uses existing Notification Access — zero SMS permissions needed."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,

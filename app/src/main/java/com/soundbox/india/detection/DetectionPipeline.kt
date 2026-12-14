@@ -67,7 +67,8 @@ class DetectionPipeline(
      */
     fun isSupportedPackage(packageName: String): Boolean {
         if (!customAppsLoaded) return true
-        return parser.isSupported(packageName, cachedCustomApps.keys)
+        return parser.isSupported(packageName, cachedCustomApps.keys) ||
+            parser.isSmsMessagingPackage(packageName)
     }
 
     fun reportNonFatalNotice(message: String) {
@@ -114,6 +115,22 @@ class DetectionPipeline(
                 customAppsLoaded = true
             }
         }
+        val isMessagingBackup = parser.isSmsMessagingPackage(packageName) &&
+            !parser.isSupported(packageName, appMap.keys)
+        if (isMessagingBackup) {
+            if (!current.smsMode) return false
+            val sender = (title ?: titleBig ?: subText).orEmpty().trim()
+            val body = listOfNotNull(
+                bigText?.trim()?.takeIf { it.isNotEmpty() },
+                text?.trim()?.takeIf { it.isNotEmpty() },
+                textLines.joinToString(" ").trim().takeIf { it.isNotEmpty() },
+                tickerText?.trim()?.takeIf { it.isNotEmpty() }
+            ).firstOrNull().orEmpty()
+            if (body.isBlank()) return false
+            val candidateSender = if (parser.isKnownBankSender(sender)) sender else "$sender $body"
+            return handleSms(sender = candidateSender, body = body, timestamp = postedAt)
+        }
+
         if (!parser.isSupported(packageName, appMap.keys)) return false
 
         val combined = NotificationTextExtractor.combine(

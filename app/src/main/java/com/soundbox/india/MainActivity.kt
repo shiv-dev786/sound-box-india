@@ -77,7 +77,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -99,7 +98,6 @@ import com.soundbox.india.data.SavedLocalFile
 import com.soundbox.india.detection.AppLifecycleTracker
 import com.soundbox.india.detection.MonitorController
 import com.soundbox.india.detection.PaymentPopupNotifier
-import com.soundbox.india.detection.SmsReceiverController
 import com.soundbox.india.domain.PdfReportGenerator
 import com.soundbox.india.domain.UpiQrGenerator
 import com.soundbox.india.ui.AppViewModel
@@ -450,7 +448,6 @@ private fun MainScaffold(
     val listenerConnected by viewModel.listenerConnected.collectAsStateWithLifecycle()
     val monitorServiceRunning by viewModel.monitorServiceRunning.collectAsStateWithLifecycle()
     val batteryExempt by viewModel.batteryExempt.collectAsStateWithLifecycle()
-    val smsPermissionGranted by viewModel.smsPermissionGranted.collectAsStateWithLifecycle()
     val lastEvent by viewModel.lastEvent.collectAsStateWithLifecycle()
     val customApps by viewModel.customApps.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
@@ -462,98 +459,30 @@ private fun MainScaffold(
     val startupWarnings by viewModel.startupWarnings.collectAsStateWithLifecycle()
     val activePopup by viewModel.activePopup.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val activity = context as? FragmentActivity
-    val lifecycleOwner = LocalLifecycleOwner.current
     val signerSha256 = remember { ApkVerifier.installedSignerSha256(context) }
 
     var verifiedBackupDialog by remember { mutableStateOf<EncryptedBackupSummary?>(null) }
     var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
-    var smsPermissionDeniedMessage by remember { mutableStateOf<String?>(null) }
-    var pendingEnableSmsOnResume by rememberSaveable { mutableStateOf(false) }
 
-    // Requested ONLY when the user explicitly toggles Bank SMS Alert Detector ON.
-    val smsPermissionsLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { results ->
-        val granted = SmsReceiverController.hasSmsPermissions(context) ||
-            (results[Manifest.permission.RECEIVE_SMS] == true && results[Manifest.permission.READ_SMS] == true)
-        if (granted) {
-            smsPermissionDeniedMessage = null
-            pendingEnableSmsOnResume = false
-            viewModel.setSmsMode(true)
-            viewModel.refreshPermissions()
-            Toast.makeText(
-                context,
-                "Bank SMS Alert Detector enabled ✓",
-                Toast.LENGTH_SHORT
-            ).show()
-        } else {
-            viewModel.setSmsMode(false)
-            viewModel.refreshPermissions()
-            val canAskAgain = activity != null && (
-                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECEIVE_SMS) ||
-                    ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.READ_SMS)
-                )
-            smsPermissionDeniedMessage = if (canAskAgain) {
-                "SMS permission was not granted. Turn the toggle ON again to allow SMS, or open App Info → Permissions to enable it manually."
-            } else {
-                "SMS permission is blocked or permanently denied. Tap below to open App Info → Permissions → SMS → Allow (on Android 13+, tap ⋮ → Allow restricted settings first if needed)."
-            }
-            Toast.makeText(
-                context,
-                "SMS permission denied — tap 'Open App Info → Permissions' to allow manually.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-
-    // Recheck SMS permission on every ON_RESUME so manual changes in App Info sync immediately.
-    DisposableEffect(lifecycleOwner, settings.smsMode, pendingEnableSmsOnResume) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                val nowHasSms = SmsReceiverController.hasSmsPermissions(context)
-                viewModel.refreshPermissions()
-                if (nowHasSms) {
-                    smsPermissionDeniedMessage = null
-                    if (pendingEnableSmsOnResume) {
-                        pendingEnableSmsOnResume = false
-                        viewModel.setSmsMode(true)
-                        Toast.makeText(
-                            context,
-                            "Bank SMS Alert Detector enabled ✓",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                } else if (settings.smsMode) {
-                    viewModel.setSmsMode(false)
-                }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    fun handleToggleBankSms(enable: Boolean) {
+    // Play Protect-safe Bank SMS Notification Backup: reads bank SMS notifications via
+    // NotificationListenerService without any READ_SMS / RECEIVE_SMS permissions.
+    fun handleToggleBankSmsBackup(enable: Boolean) {
         if (!enable) {
-            smsPermissionDeniedMessage = null
-            pendingEnableSmsOnResume = false
             viewModel.setSmsMode(false)
-            Toast.makeText(context, "Bank SMS Alert Detector turned OFF", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Bank SMS Notification Backup turned OFF", Toast.LENGTH_SHORT).show()
             return
         }
-        if (SmsReceiverController.hasSmsPermissions(context)) {
-            smsPermissionDeniedMessage = null
-            pendingEnableSmsOnResume = false
-            viewModel.setSmsMode(true)
-            Toast.makeText(context, "Bank SMS Alert Detector enabled ✓", Toast.LENGTH_SHORT).show()
+        viewModel.setSmsMode(true)
+        if (listenerEnabled) {
+            Toast.makeText(context, "Bank SMS Notification Backup enabled ✓", Toast.LENGTH_SHORT).show()
         } else {
+            Toast.makeText(
+                context,
+                "Enabled — grant Notification Access so bank SMS alerts announce automatically.",
+                Toast.LENGTH_LONG
+            ).show()
             runCatching {
-                smsPermissionsLauncher.launch(SmsReceiverController.REQUIRED_PERMISSIONS)
-            }.onFailure { error ->
-                AppLog.warn("sms", "Could not launch SMS permission prompt", error)
-                viewModel.setSmsMode(false)
-                smsPermissionDeniedMessage =
-                    "Could not open the system SMS prompt directly. Tap below to allow SMS in App Info → Permissions."
+                context.startActivity(MonitorController.listenerSettingsIntent(context))
             }
         }
     }
@@ -572,11 +501,6 @@ private fun MainScaffold(
         runCatching {
             context.startActivity(MonitorController.appDetailsSettingsIntent(context))
         }
-    }
-
-    fun openSmsAppDetailsSettings() {
-        pendingEnableSmsOnResume = true
-        openAppDetailsSettings()
     }
 
     LaunchedEffect(requestedRoute) {
@@ -606,9 +530,8 @@ private fun MainScaffold(
         }
     }
 
-    LaunchedEffect(listenerEnabled, settings.smsMode, smsPermissionGranted, settings.alertsEnabled, settings.onboardingComplete) {
-        val canMonitor = listenerEnabled || (settings.smsMode && smsPermissionGranted)
-        if (canMonitor && settings.alertsEnabled && settings.onboardingComplete) {
+    LaunchedEffect(listenerEnabled, settings.alertsEnabled, settings.onboardingComplete) {
+        if (listenerEnabled && settings.alertsEnabled && settings.onboardingComplete) {
             viewModel.startMonitoring()
         }
     }
@@ -721,7 +644,7 @@ private fun MainScaffold(
                     settings = settings,
                     transactions = transactions,
                     listenerEnabled = listenerEnabled,
-                    smsActive = settings.smsMode && smsPermissionGranted,
+                    smsActive = settings.smsMode && listenerEnabled,
                     onOpenHistory = { navController.go("history") },
                     onOpenSettings = { navController.go("settings") },
                     onReplay = { viewModel.replayAnnouncement(it) },
@@ -823,8 +746,6 @@ private fun MainScaffold(
                     listenerEnabled = listenerEnabled,
                     listenerConnected = listenerConnected,
                     monitorServiceRunning = monitorServiceRunning,
-                    smsPermissionGranted = smsPermissionGranted,
-                    smsPermissionDeniedMessage = smsPermissionDeniedMessage,
                     batteryExempt = batteryExempt,
                     fullScreenIntentAllowed = fullScreenIntentAllowed,
                     audioOutput = audioOutput,
@@ -850,8 +771,7 @@ private fun MainScaffold(
                             context.startActivity(MonitorController.listenerSettingsIntent(context))
                         }
                     },
-                    onToggleBankSms = { enable -> handleToggleBankSms(enable) },
-                    onOpenSmsAppSettings = { openSmsAppDetailsSettings() },
+                    onToggleBankSmsBackup = { enable -> handleToggleBankSmsBackup(enable) },
                     onOpenBatterySettings = { openBatterySettings() },
                     onOpenAppInfoSettings = { openAppDetailsSettings() },
                     onToggleAnnouncementSound = { enabled ->

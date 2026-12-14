@@ -64,6 +64,9 @@ class PaymentParser(private val config: ParsingConfig) {
     fun isSupported(packageName: String, customPackages: Set<String>): Boolean =
         packageName in builtInPackages || packageName in customPackages
 
+    fun isSmsMessagingPackage(packageName: String): Boolean =
+        packageName in SMS_MESSAGING_PACKAGES
+
     fun appDisplayName(packageName: String, customApps: Map<String, String>): String =
         customApps[packageName]
             ?: config.templates.firstOrNull { packageName in it.packages }?.appName
@@ -276,6 +279,23 @@ class PaymentParser(private val config: ParsingConfig) {
     }
 
     companion object {
+        val SMS_MESSAGING_PACKAGES: Set<String> = setOf(
+            "com.google.android.apps.messaging",
+            "com.samsung.android.messaging",
+            "com.android.mms",
+            "com.miui.mms",
+            "com.oneplus.mms",
+            "com.oplus.mms",
+            "com.coloros.mms",
+            "com.vivo.message",
+            "com.motorola.messaging",
+            "com.asus.message",
+            "com.sonyericsson.conversations",
+            "com.htc.sense.mms",
+            "com.truecaller",
+            "com.microsoft.android.smsorganizer"
+        )
+
         private val HARD_SECURITY_SPAM = listOf(
             "otp",
             "one time password",
