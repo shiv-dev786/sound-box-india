@@ -137,6 +137,19 @@ class PaymentParserTest {
     }
 
     @Test
+    fun bankSenderRejectsPersonalPhoneNumbersAndBodySpoofing() {
+        assertFalse(parser().isKnownBankSender("+91 9876543210"))
+        assertFalse(parser().isKnownBankSender("9876543210"))
+        assertFalse(parser().isKnownBankSender("+919876543210 HDFCBK"))
+        assertFalse(
+            parser().isKnownBankSender(
+                "+91 9876543210 HDFCBK Rs 5000 credited to your account via UPI"
+            )
+        )
+        assertFalse(parser().isKnownBankSender(""))
+    }
+
+    @Test
     fun unsupportedPackageIsReported() {
         assertTrue(parser().isSupported("com.phonepe.app", emptySet()))
         assertTrue(parser().isSupported("com.example.upi", setOf("com.example.upi")))

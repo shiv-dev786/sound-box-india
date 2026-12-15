@@ -100,9 +100,13 @@ class AnalyticsTest {
     @Test
     fun csvNeutralisesSpreadsheetFormulaPrefixes() {
         val rows = Analytics.csv(
-            listOf(tx(1, "100", 1_700_000_000_000, app = "=HYPERLINK(\"http://example\")"))
+            listOf(
+                tx(1, "100", 1_700_000_000_000, app = "=HYPERLINK(\"http://example\")"),
+                tx(2, "200", 1_700_000_001_000, payer = " =CMD|' /C calc'!A0")
+            )
         )
         assertTrue(rows.contains("'=HYPERLINK"))
+        assertTrue(rows.contains("' =CMD"))
         assertFalse(rows.contains("\n=HYPERLINK"))
     }
 

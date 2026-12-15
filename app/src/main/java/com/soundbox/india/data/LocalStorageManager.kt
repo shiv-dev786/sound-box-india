@@ -62,6 +62,7 @@ object LocalStorageManager {
     private const val MIME_CSV = "text/csv"
     private const val MIME_PNG = "image/png"
     private const val TRANSIENT_SHARE_DIR = "reports"
+    internal const val MAX_ENCRYPTED_FILE_BYTES = 25 * 1024 * 1024L
 
     private val relativePath: String
         get() = "${Environment.DIRECTORY_DOCUMENTS}/$FOLDER_NAME"
@@ -97,6 +98,39 @@ object LocalStorageManager {
             "Resolved file path escapes target directory"
         }
         return candidate
+    }
+
+    /**
+     * Reads at most [maxBytes] from [input] so oversized or crafted files placed in shared
+     * `Documents/SoundBoxIndia/` storage cannot exhaust app memory.
+     */
+    internal fun readBoundedBytes(
+        input: java.io.InputStream,
+        maxBytes: Long = MAX_ENCRYPTED_FILE_BYTES
+    ): ByteArray {
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            require(total <= maxBytes) {
+                "File exceeds maximum supported size of ${maxBytes / (1024 * 1024)} MB"
+            }
+            output.write(buffer, 0, read)
+        }
+        return output.toByteArray()
+    }
+
+    /**
+     * Returns true only when a MediaStore `RELATIVE_PATH` belongs strictly to [folderRelativePath]
+     * (either exact match or a child subdirectory), never a prefix-colliding sibling folder.
+     */
+    internal fun isPathWithinFolder(candidateRelativePath: String?, folderRelativePath: String): Boolean {
+        val cleanCandidate = candidateRelativePath?.trim()?.trimEnd('/') ?: return false
+        val cleanFolder = folderRelativePath.trim().trimEnd('/')
+        return cleanCandidate == cleanFolder || cleanCandidate.startsWith("$cleanFolder/")
     }
 
     /**
@@ -151,7 +185,7 @@ object LocalStorageManager {
         context: Context,
         file: SavedLocalFile
     ): Result<EncryptedBackupSummary> = runCatching {
-        val sealed = context.contentResolver.openInputStream(file.uri)?.use { it.readBytes() }
+        val sealed = context.contentResolver.openInputStream(file.uri)?.use { readBoundedBytes(it) }
             ?: error("Unable to open encrypted backup")
         val plainBytes = SecretBox.decryptBytes(sealed)
         try {
@@ -242,7 +276,7 @@ object LocalStorageManager {
         context: Context,
         file: SavedLocalFile
     ): Result<Pair<Uri, String>> = runCatching {
-        val sealed = context.contentResolver.openInputStream(file.uri)?.use { it.readBytes() }
+        val sealed = context.contentResolver.openInputStream(file.uri)?.use { readBoundedBytes(it) }
             ?: error("Unable to open encrypted export")
         val plainBytes = SecretBox.decryptBytes(sealed)
         try {
@@ -408,12 +442,19 @@ object LocalStorageManager {
     private fun findMediaStoreUri(context: Context, fileName: String): Uri? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val collection = MediaStore.Files.getContentUri("external")
-        val projection = arrayOf(MediaStore.MediaColumns._ID)
-        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
-        val args = arrayOf(fileName, "$relativePath%")
+        val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.RELATIVE_PATH)
+        val selection =
+            "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND (" +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?)"
+        val args = arrayOf(fileName, relativePath, "$relativePath/", "$relativePath/%")
         context.contentResolver.query(collection, projection, selection, args, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID))
+            val idIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val pathIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
+            while (cursor.moveToNext()) {
+                if (!isPathWithinFolder(cursor.getString(pathIdx), relativePath)) continue
+                val id = cursor.getLong(idIdx)
                 return ContentUris.withAppendedId(collection, id)
             }
         }
@@ -428,10 +469,14 @@ object LocalStorageManager {
             MediaStore.MediaColumns.DISPLAY_NAME,
             MediaStore.MediaColumns.SIZE,
             MediaStore.MediaColumns.DATE_MODIFIED,
-            MediaStore.MediaColumns.MIME_TYPE
+            MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.RELATIVE_PATH
         )
-        val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
-        val args = arrayOf("$relativePath%")
+        val selection =
+            "${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+        val args = arrayOf(relativePath, "$relativePath/", "$relativePath/%")
         val sortOrder = "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
 
         val results = mutableListOf<SavedLocalFile>()
@@ -441,7 +486,9 @@ object LocalStorageManager {
             val sizeIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
             val modIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
             val mimeIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+            val pathIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
             while (cursor.moveToNext()) {
+                if (!isPathWithinFolder(cursor.getString(pathIdx), relativePath)) continue
                 val id = cursor.getLong(idIdx)
                 val name = cursor.getString(nameIdx).orEmpty()
                 if (name.isBlank()) continue
@@ -502,19 +549,29 @@ object LocalStorageManager {
     ): Uri {
         val resolver = context.contentResolver
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
-        val args = arrayOf(fileName, "$picturesRelativePath%")
+        val selection =
+            "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND (" +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?)"
+        val args = arrayOf(fileName, picturesRelativePath, "$picturesRelativePath/", "$picturesRelativePath/%")
         val existing = resolver.query(
             collection,
-            arrayOf(MediaStore.MediaColumns._ID),
+            arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.RELATIVE_PATH),
             selection,
             args,
             null
         )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID))
-                ContentUris.withAppendedId(collection, id)
-            } else null
+            val idIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val pathIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
+            var matched: Uri? = null
+            while (cursor.moveToNext()) {
+                if (isPathWithinFolder(cursor.getString(pathIdx), picturesRelativePath)) {
+                    matched = ContentUris.withAppendedId(collection, cursor.getLong(idIdx))
+                    break
+                }
+            }
+            matched
         }
 
         if (existing != null) {

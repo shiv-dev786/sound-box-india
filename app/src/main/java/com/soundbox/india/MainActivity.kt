@@ -142,7 +142,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pendingRoute = intent?.getStringExtra(EXTRA_INITIAL_ROUTE)
+        pendingRoute = sanitizeInitialRoute(intent?.getStringExtra(EXTRA_INITIAL_ROUTE))
         runCatching {
             enableEdgeToEdge(
                 statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -164,7 +164,7 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.getStringExtra(EXTRA_INITIAL_ROUTE)?.let { route ->
+        sanitizeInitialRoute(intent.getStringExtra(EXTRA_INITIAL_ROUTE))?.let { route ->
             pendingRoute = route
         }
     }
@@ -181,6 +181,10 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         const val EXTRA_INITIAL_ROUTE = "extra_initial_route"
+        private val ALLOWED_INITIAL_ROUTES = setOf("home", "history", "settings")
+
+        internal fun sanitizeInitialRoute(raw: String?): String? =
+            raw?.trim()?.takeIf { it in ALLOWED_INITIAL_ROUTES }
     }
 }
 
@@ -218,6 +222,7 @@ private fun SoundboxRoot(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var fullScreenIntentAllowed by remember { mutableStateOf(PaymentPopupNotifier.canUseFullScreenIntent(context)) }
+    var screenLockAvailable by remember { mutableStateOf(AppLockHelper.canAuthenticate(context)) }
     var appUnlocked by rememberSaveable { mutableStateOf(false) }
     var appLockError by remember { mutableStateOf<String?>(null) }
     var authPromptVisible by remember { mutableStateOf(false) }
@@ -318,6 +323,7 @@ private fun SoundboxRoot(
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.refreshPermissions()
                     fullScreenIntentAllowed = PaymentPopupNotifier.canUseFullScreenIntent(context)
+                    screenLockAvailable = AppLockHelper.canAuthenticate(context)
                 }
                 Lifecycle.Event.ON_STOP -> {
                     val changingConfig = activity?.isChangingConfigurations == true
@@ -353,8 +359,8 @@ private fun SoundboxRoot(
         }
     }
 
-    val screenLockAvailable = remember(bootstrapped, settings.appLockEnabled) {
-        AppLockHelper.canAuthenticate(context)
+    LaunchedEffect(bootstrapped, settings.appLockEnabled) {
+        screenLockAvailable = AppLockHelper.canAuthenticate(context)
     }
 
     SoundboxTheme(themeMode = settings.theme) {
@@ -522,8 +528,11 @@ private fun MainScaffold(
     }
 
     LaunchedEffect(requestedRoute) {
-        if (!requestedRoute.isNullOrBlank()) {
-            navController.go(requestedRoute)
+        val safeRoute = MainActivity.sanitizeInitialRoute(requestedRoute)
+        if (safeRoute != null) {
+            navController.go(safeRoute)
+            onRouteConsumed()
+        } else if (requestedRoute != null) {
             onRouteConsumed()
         }
     }

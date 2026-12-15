@@ -46,4 +46,29 @@ class LocalStorageSecurityTest {
         assertFalse(LocalStorageManager.isEncryptedExport("transactions_backup.enc"))
         assertFalse(LocalStorageManager.isEncryptedExport("SoundBox_Shop_QR.png"))
     }
+
+    @Test
+    fun readBoundedBytesAcceptsWithinLimit() {
+        val data = ByteArray(1024) { 0x5A }
+        val result = LocalStorageManager.readBoundedBytes(data.inputStream(), maxBytes = 2048)
+        assertEquals(1024, result.size)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun readBoundedBytesRejectsOversizedSharedStorageFile() {
+        val oversized = ByteArray(4096) { 0x41 }
+        LocalStorageManager.readBoundedBytes(oversized.inputStream(), maxBytes = 1024)
+    }
+
+    @Test
+    fun isPathWithinFolderBlocksPrefixCollidingSiblingFolders() {
+        val base = "Documents/SoundBoxIndia"
+        assertTrue(LocalStorageManager.isPathWithinFolder("Documents/SoundBoxIndia/", base))
+        assertTrue(LocalStorageManager.isPathWithinFolder("Documents/SoundBoxIndia", base))
+        assertTrue(LocalStorageManager.isPathWithinFolder("Documents/SoundBoxIndia/archive/", base))
+        assertFalse(LocalStorageManager.isPathWithinFolder("Documents/SoundBoxIndiaBackup/", base))
+        assertFalse(LocalStorageManager.isPathWithinFolder("Documents/SoundBoxIndia2/", base))
+        assertFalse(LocalStorageManager.isPathWithinFolder("Documents/Other/", base))
+        assertFalse(LocalStorageManager.isPathWithinFolder(null, base))
+    }
 }

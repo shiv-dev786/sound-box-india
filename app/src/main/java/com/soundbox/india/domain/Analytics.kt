@@ -97,7 +97,8 @@ object Analytics {
      * hostile app label or payer string cannot execute as a formula when the export is opened.
      */
     private fun escape(value: String): String {
-        val guarded = if (value.isNotEmpty() && value.first() in FORMULA_PREFIXES) {
+        val trimmedFirst = value.trimStart().firstOrNull()
+        val guarded = if (value.isNotEmpty() && (value.first() in FORMULA_PREFIXES || (trimmedFirst != null && trimmedFirst in FORMULA_PREFIXES))) {
             "'$value"
         } else {
             value

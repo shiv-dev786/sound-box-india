@@ -197,7 +197,13 @@ class PaymentParser(private val config: ParsingConfig) {
     }
 
     fun isKnownBankSender(sender: String): Boolean {
-        val normalized = sender.uppercase(Locale.ROOT).replace("*", "")
+        val trimmed = sender.trim()
+        if (trimmed.isEmpty() || trimmed.length > MAX_BANK_SENDER_LENGTH) return false
+        // Reject personal phone numbers (e.g. +91 9876543210, 9876543210); TRAI/DLT bank sender
+        // headers are short alphanumeric codes (e.g. VM-HDFCBK, AD-ICICIB, CP-SBIUPI-S).
+        val digitCount = trimmed.count { it.isDigit() }
+        if (digitCount >= 7) return false
+        val normalized = trimmed.uppercase(Locale.ROOT).replace("*", "")
         return config.bankSenders.any { normalized.contains(it.uppercase(Locale.ROOT)) }
     }
 
@@ -295,6 +301,8 @@ class PaymentParser(private val config: ParsingConfig) {
             "com.truecaller",
             "com.microsoft.android.smsorganizer"
         )
+
+        private const val MAX_BANK_SENDER_LENGTH = 32
 
         private val HARD_SECURITY_SPAM = listOf(
             "otp",

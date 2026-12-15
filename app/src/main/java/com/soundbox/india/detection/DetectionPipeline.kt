@@ -126,9 +126,9 @@ class DetectionPipeline(
                 textLines.joinToString(" ").trim().takeIf { it.isNotEmpty() },
                 tickerText?.trim()?.takeIf { it.isNotEmpty() }
             ).firstOrNull().orEmpty()
-            if (body.isBlank()) return false
-            val candidateSender = if (parser.isKnownBankSender(sender)) sender else "$sender $body"
-            return handleSms(sender = candidateSender, body = body, timestamp = postedAt)
+            if (sender.isBlank() || body.isBlank()) return false
+            if (!parser.isKnownBankSender(sender)) return false
+            return handleSms(sender = sender, body = body, timestamp = postedAt)
         }
 
         if (!parser.isSupported(packageName, appMap.keys)) return false
