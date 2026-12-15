@@ -45,7 +45,6 @@ jobs:
         with:
           java-version: "17"
           distribution: "temurin"
-          cache: "gradle"
 
       - name: Configure APK signing
         id: signing
@@ -177,14 +176,20 @@ jobs:
           SOUNDBOX_STORE_PASSWORD: ${{ secrets.SOUNDBOX_STORE_PASSWORD }}
           SOUNDBOX_KEY_ALIAS: ${{ secrets.SOUNDBOX_KEY_ALIAS }}
           SOUNDBOX_KEY_PASSWORD: ${{ secrets.SOUNDBOX_KEY_PASSWORD }}
+          GRADLE_OPTS: "-Djava.net.preferIPv4Stack=true"
         run: |
+          set -euo pipefail
           if [ "$SIGNING_MODE" = "release" ]; then
             echo "[Signing] Building release APK with configured release keystore (type=${SOUNDBOX_STORE_TYPE})"
           else
             echo "[Signing] Release signing secrets are not yet configured — building with standard debug/fallback signing."
           fi
           chmod +x gradlew
-          ./gradlew clean assembleRelease --no-daemon --no-configuration-cache
+          if ! ./gradlew clean assembleRelease --no-daemon --no-configuration-cache; then
+            echo "::warning::Initial Gradle build failed; clearing local Gradle module cache and retrying with --refresh-dependencies..."
+            rm -rf "${HOME}/.gradle/caches/modules-2"
+            ./gradlew clean assembleRelease --no-daemon --no-configuration-cache --refresh-dependencies --stacktrace
+          fi
 
       - name: Verify release APK and generate SHA-256 checksum
         id: apk
