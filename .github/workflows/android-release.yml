@@ -69,25 +69,47 @@ jobs:
               echo "::error::Release signing secrets are incomplete or required (missing:${MISSING}). Configure SOUNDBOX_KEYSTORE_BASE64, SOUNDBOX_KEY_ALIAS, SOUNDBOX_STORE_PASSWORD, and SOUNDBOX_KEY_PASSWORD in Settings > Secrets and variables > Actions."
               exit 1
             fi
-            echo "::warning::Release signing secrets are not yet configured (missing:${MISSING}). Continuing with standard debug/fallback build output. Add SOUNDBOX_KEYSTORE_BASE64, SOUNDBOX_KEY_ALIAS, SOUNDBOX_STORE_PASSWORD, and SOUNDBOX_KEY_PASSWORD in Settings > Secrets and variables > Actions to sign releases with your permanent release key."
-            if [ ! -f "debug.keystore" ] && [ -f "debug.keystore.base64" ]; then
-              tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
-              echo "[Signing] Prepared standard debug keystore fallback for installable APK output."
+            echo "::warning::Release signing secrets are not yet configured (missing:${MISSING}). Falling back to deterministic debug keystore signing so the APK remains installable. Add SOUNDBOX_KEYSTORE_BASE64, SOUNDBOX_KEY_ALIAS, SOUNDBOX_STORE_PASSWORD, and SOUNDBOX_KEY_PASSWORD in Settings > Secrets and variables > Actions to sign releases with your permanent release key."
+            CREATED_FALLBACK_KEYSTORE="false"
+            if [ ! -f "debug.keystore" ]; then
+              if [ -f "debug.keystore.base64" ]; then
+                tr -d '\r\n\t "' < debug.keystore.base64 | base64 --decode > debug.keystore
+                echo "[Signing] Decoded repository debug.keystore.base64 for installable fallback APK."
+              elif [ -f "${HOME}/.android/debug.keystore" ]; then
+                cp "${HOME}/.android/debug.keystore" debug.keystore
+                echo "[Signing] Copied ${HOME}/.android/debug.keystore for installable fallback APK."
+              else
+                keytool -genkeypair -v -keystore debug.keystore \
+                  -storetype PKCS12 -storepass android \
+                  -alias androiddebugkey -keypass android \
+                  -keyalg RSA -keysize 2048 -validity 10000 \
+                  -dname "CN=Android Debug,O=Android,C=US"
+                echo "[Signing] Generated standard fallback debug.keystore so APK is never unsigned."
+              fi
+              CREATED_FALLBACK_KEYSTORE="true"
             else
-              echo "[Signing] Continuing without release keystore (standard debug fallback build output)."
+              echo "[Signing] Using existing debug.keystore fallback for installable APK output."
+            fi
+            if [ ! -s "debug.keystore" ]; then
+              echo "::error::Fallback debug.keystore is missing or empty — refusing to build an unsigned APK."
+              exit 1
             fi
             echo "signing_mode=fallback" >> "$GITHUB_OUTPUT"
             echo "require_release_signing=false" >> "$GITHUB_OUTPUT"
             echo "store_file=" >> "$GITHUB_OUTPUT"
             echo "store_type=" >> "$GITHUB_OUTPUT"
             echo "expected_cert_sha256=" >> "$GITHUB_OUTPUT"
+            echo "created_fallback_keystore=${CREATED_FALLBACK_KEYSTORE}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
           (
             umask 077
-            printf '%s' "$SOUNDBOX_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
+            if ! printf '%s' "$SOUNDBOX_KEYSTORE_BASE64" | tr -d '\r\n\t "' | base64 --decode > "$KEYSTORE_PATH"; then
+              echo "::error::SOUNDBOX_KEYSTORE_BASE64 is not valid base64 data."
+              exit 1
+            fi
           )
           chmod 600 "$KEYSTORE_PATH"
           if [ ! -s "$KEYSTORE_PATH" ]; then
@@ -118,6 +140,7 @@ jobs:
           echo "store_file=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
           echo "store_type=${STORE_TYPE}" >> "$GITHUB_OUTPUT"
           echo "expected_cert_sha256=${EXPECTED_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "created_fallback_keystore=false" >> "$GITHUB_OUTPUT"
 
       - name: Resolve version metadata and release tag
         id: meta
@@ -178,12 +201,7 @@ jobs:
             APK_SOURCE=$(find app/build/outputs/apk/release -type f -name "*.apk" ! -name "*-unsigned.apk" | sort | head -n 1)
           fi
           if [ -z "$APK_SOURCE" ] || [ ! -s "$APK_SOURCE" ]; then
-            if [ "$SIGNING_MODE" != "release" ]; then
-              APK_SOURCE=$(find app/build/outputs/apk/release -type f -name "*.apk" | sort | head -n 1)
-            fi
-          fi
-          if [ -z "$APK_SOURCE" ] || [ ! -s "$APK_SOURCE" ]; then
-            echo "::error::No release APK produced under app/build/outputs/apk/release/."
+            echo "::error::No signed release APK produced under app/build/outputs/apk/release/. Refusing to publish unsigned output."
             exit 1
           fi
           APK_TARGET="dist/${{ steps.meta.outputs.apk_name }}"
@@ -192,26 +210,31 @@ jobs:
 
           ZIPALIGN=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name zipalign 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$ZIPALIGN" ]; then
-            echo "Verifying APK zipalign (4-byte + 16KB page alignment)..."
-            "$ZIPALIGN" -c -P 16 4 "$APK_TARGET"
+            if "$ZIPALIGN" --help 2>&1 | grep -q -- "-P"; then
+              echo "Verifying APK zipalign (4-byte + 16KB page alignment)..."
+              "$ZIPALIGN" -c -P 16 4 "$APK_TARGET"
+            else
+              echo "Verifying APK zipalign (4-byte alignment)..."
+              "$ZIPALIGN" -c 4 "$APK_TARGET"
+            fi
             echo "[Alignment] zipalign verification passed."
           fi
 
           APKSIGNER=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner tool not found in Android SDK build-tools"
+            exit 1
+          fi
+          echo "Verifying APK signature with $APKSIGNER..."
+          VERIFY_OUT=$("$APKSIGNER" verify --min-sdk-version 21 --verbose --print-certs "$APK_TARGET")
+          printf '%s\n' "$VERIFY_OUT"
+          if ! printf '%s\n' "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"; then
+            echo "::error::APK is missing APK Signature Scheme v2."
+            exit 1
+          fi
           if [ "$SIGNING_MODE" = "release" ]; then
-            if [ -z "$APKSIGNER" ]; then
-              echo "::error::apksigner tool not found in Android SDK build-tools"
-              exit 1
-            fi
-            echo "Verifying APK signature with $APKSIGNER..."
-            VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK_TARGET")
-            printf '%s\n' "$VERIFY_OUT"
             if printf '%s\n' "$VERIFY_OUT" | grep -q "CN=Android Debug"; then
               echo "::error::Refusing to publish an APK signed with Android Debug certificate."
-              exit 1
-            fi
-            if ! printf '%s\n' "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"; then
-              echo "::error::Release APK is missing APK Signature Scheme v2."
               exit 1
             fi
             ACTUAL_SHA256=$(printf '%s\n' "$VERIFY_OUT" | awk -F'SHA-256 digest: ' '/Signer #1 certificate SHA-256 digest:/ {gsub(/[ \r\t]/, "", $2); print tolower($2); exit}')
@@ -223,10 +246,8 @@ jobs:
             echo "[Signing] Verified cert SHA-256  : ${ACTUAL_SHA256}"
             echo "[Signing] Certificate match      : OK (matches configured release keystore)"
           else
-            echo "[Signing] Note: Release signing secrets are not yet configured; skipping release certificate verification."
-            if [ -n "$APKSIGNER" ]; then
-              "$APKSIGNER" verify --verbose --print-certs "$APK_TARGET" || echo "[Signing] APK is unsigned fallback output."
-            fi
+            FALLBACK_SHA256=$(printf '%s\n' "$VERIFY_OUT" | awk -F'SHA-256 digest: ' '/Signer #1 certificate SHA-256 digest:/ {gsub(/[ \r\t]/, "", $2); print tolower($2); exit}')
+            echo "[Signing] Note: Signed with fallback keystore (SHA-256=${FALLBACK_SHA256}). Add SOUNDBOX_* secrets for your permanent release key."
           fi
 
           AAPT2=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1)
@@ -300,6 +321,7 @@ jobs:
             - Clean Settings screen, notification-based Bank SMS backup (zero SMS permissions), and Play Protect-safe signing
 
             **Download:** Tap **`${{ steps.meta.outputs.apk_name }}`** below to install or upgrade on Android 8.0+.
+            **Note:** If upgrading from an older test/debug build with a different signing certificate shows "App not installed", uninstall the older version once before installing this release.
           files: |
             ${{ steps.apk.outputs.apk_path }}
             ${{ steps.apk.outputs.sha_path }}
@@ -310,3 +332,6 @@ jobs:
           rm -f "${RUNNER_TEMP}/release.keystore" \
                 release.keystore \
                 keystore.properties
+          if [ "${{ steps.signing.outputs.created_fallback_keystore }}" = "true" ]; then
+            rm -f debug.keystore
+          fi
