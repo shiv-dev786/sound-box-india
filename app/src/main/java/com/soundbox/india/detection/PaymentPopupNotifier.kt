@@ -5,8 +5,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -18,11 +16,9 @@ import com.soundbox.india.core.common.Formatters
 import com.soundbox.india.core.model.PaymentPopupEvent
 
 /**
- * Triggers the full-screen payment received pop-up safely when the app is in the background or
- * the phone is on the lock screen using Android's official Full-Screen Notification Intent API.
- *
- * Never uses `SYSTEM_ALERT_WINDOW` overlays and uses a silent notification channel so it never
- * clashes with or duplicates the single-playback TTS announcement.
+ * Posts a silent high-priority heads-up payment alert notification when the app is in the
+ * background so the merchant can tap to view [PaymentPopupActivity] without requesting restricted
+ * `USE_FULL_SCREEN_INTENT` or `SYSTEM_ALERT_WINDOW` permissions.
  */
 object PaymentPopupNotifier {
 
@@ -30,25 +26,14 @@ object PaymentPopupNotifier {
     const val NOTIFICATION_ID = 2002
 
     fun canUseFullScreenIntent(context: Context): Boolean = runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val manager = context.getSystemService(NotificationManager::class.java)
-            manager?.canUseFullScreenIntent() ?: true
-        } else {
-            true
-        }
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager?.areNotificationsEnabled() ?: true
     }.getOrDefault(true)
 
     fun fullScreenIntentSettings(context: Context): Intent =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            Intent(
-                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
-                Uri.parse("package:${context.packageName}")
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        } else {
-            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
     fun showFullScreenPaymentAlert(
@@ -65,7 +50,7 @@ object PaymentPopupNotifier {
                 event = event,
                 autoDismissSeconds = autoDismissSeconds
             )
-            val fullScreenPendingIntent = PendingIntent.getActivity(
+            val tapPendingIntent = PendingIntent.getActivity(
                 context,
                 event.eventId.hashCode(),
                 launchIntent,
@@ -87,8 +72,7 @@ object PaymentPopupNotifier {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setSilent(true)
                 .setAutoCancel(true)
-                .setContentIntent(fullScreenPendingIntent)
-                .setFullScreenIntent(fullScreenPendingIntent, true)
+                .setContentIntent(tapPendingIntent)
 
             if (autoDismissSeconds > 0) {
                 builder.setTimeoutAfter(autoDismissSeconds * 1000L + 2_000L)
@@ -96,7 +80,7 @@ object PaymentPopupNotifier {
 
             manager.notify(NOTIFICATION_ID, builder.build())
         }.onFailure { error ->
-            AppLog.warn("popup", "Could not post full-screen payment notification", error)
+            AppLog.warn("popup", "Could not post payment alert notification", error)
         }
     }
 

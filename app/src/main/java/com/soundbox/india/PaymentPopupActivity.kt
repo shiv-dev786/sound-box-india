@@ -3,9 +3,7 @@ package com.soundbox.india
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
-import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -38,7 +36,6 @@ class PaymentPopupActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureLockScreenWindow()
         runCatching {
             enableEdgeToEdge(
                 statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -83,23 +80,6 @@ class PaymentPopupActivity : FragmentActivity() {
                 EXTRA_AUTO_DISMISS_SECONDS,
                 PopupAutoDismiss.FIFTEEN_SECONDS.seconds
             )
-        }
-    }
-
-    private fun configureLockScreenWindow() {
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                setShowWhenLocked(true)
-                setTurnScreenOn(true)
-            } else {
-                @Suppress("DEPRECATION")
-                window.addFlags(
-                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                )
-            }
-        }.onFailure { error ->
-            AppLog.warn("popup", "Could not configure lock-screen flags", error)
         }
     }
 

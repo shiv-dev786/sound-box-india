@@ -972,7 +972,7 @@ internal fun SettingsAlertAndVoiceSection(
                 if (!fullScreenIntentAllowed) {
                     Spacer(Modifier.height(10.dp))
                     NeonOutlineButton(
-                        text = "Allow Lock-Screen Pop-Up in Android Settings",
+                        text = "Allow Payment Alert Notifications in Settings",
                         onClick = onOpenFullScreenIntentSettings,
                         tint = RoyalBlue,
                         modifier = Modifier

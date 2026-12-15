@@ -271,7 +271,7 @@ jobs:
               echo "::error::Release APK versionName does not match ${{ steps.meta.outputs.version_name }}"
               exit 1
             fi
-            for FORBIDDEN in REQUEST_INSTALL_PACKAGES READ_SMS RECEIVE_SMS QUERY_ALL_PACKAGES MANAGE_EXTERNAL_STORAGE; do
+            for FORBIDDEN in REQUEST_INSTALL_PACKAGES READ_SMS RECEIVE_SMS QUERY_ALL_PACKAGES MANAGE_EXTERNAL_STORAGE USE_FULL_SCREEN_INTENT FOREGROUND_SERVICE_SPECIAL_USE; do
               if printf '%s\n' "$BADGING" | grep -q "$FORBIDDEN"; then
                 echo "::error::Forbidden Play Protect-flagged permission found in APK manifest: $FORBIDDEN"
                 exit 1
