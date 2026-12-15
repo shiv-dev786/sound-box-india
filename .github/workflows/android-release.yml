@@ -314,16 +314,28 @@ jobs:
           fail_on_unmatched_files: true
           generate_release_notes: false
           body: |
+            <p align="center">
+              <img src="https://raw.githubusercontent.com/${{ github.repository }}/main/assets/app_icon.png" alt="Sound Box India App Icon" width="110" />
+            </p>
+
             ### Sound Box India ${{ steps.meta.outputs.tag }}
             versionCode: ${{ steps.meta.outputs.version_code }}
 
             - Instant UPI payment voice announcements in Hindi, English & Hinglish with 300% Loud Mode
-            - Full-screen Payment Received pop-up alert with animated badge and customizable auto-dismiss
+            - Payment Received pop-up alert with animated badge and customizable auto-dismiss
             - Customizable voice announcement order and custom shop greeting / thank-you phrase
             - Universal NPCI-compliant UPI QR generator and printable high-resolution shop standee
             - 100% offline local storage in `Documents/SoundBoxIndia/` with Android Keystore AES-256-GCM encryption
             - Optional native phone screen lock (Fingerprint, Face Unlock, or Device PIN)
             - Clean Settings screen, notification-based Bank SMS backup (zero SMS permissions), and Play Protect-safe signing
+
+            <p align="center">
+              <img src="https://raw.githubusercontent.com/${{ github.repository }}/main/assets/screenshots/home_dashboard.png" alt="Home Dashboard" width="140" />
+              <img src="https://raw.githubusercontent.com/${{ github.repository }}/main/assets/screen_popup.png" alt="Payment Pop-Up" width="140" />
+              <img src="https://raw.githubusercontent.com/${{ github.repository }}/main/assets/screenshots/alert_settings.png" alt="Alert Settings" width="140" />
+              <img src="https://raw.githubusercontent.com/${{ github.repository }}/main/assets/screenshots/upi_qr_standee.png" alt="UPI QR Standee" width="140" />
+              <img src="https://raw.githubusercontent.com/${{ github.repository }}/main/assets/screenshots/privacy_security.png" alt="Privacy and Security" width="140" />
+            </p>
 
             **Download:** Tap **`${{ steps.meta.outputs.apk_name }}`** below to install or upgrade on Android 8.0+.
             **Note:** If upgrading from an older test/debug build with a different signing certificate shows "App not installed", uninstall the older version once before installing this release.

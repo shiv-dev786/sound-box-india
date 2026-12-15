@@ -1,19 +1,17 @@
 <div align="center">
-
-<img src="./assets/app_icon.png" alt="Sound Box India App Icon" width="140" />
-
-# Sound Box India — Offline UPI Soundbox App for Android
-
-**Free, 100% Offline UPI Voice Alert & Payment Sound Box App for Indian Shopkeepers — Instant Hindi, English & Hinglish Audio Alerts, 300% Loud Mode, Printable NPCI UPI QR Standee & AES-256 Encrypted Local Storage.**
-
-[![Latest Release](https://img.shields.io/github/v/release/shiv-dev786/sound-box-india?color=107C41&label=Download%20APK&style=for-the-badge)](https://github.com/shiv-dev786/sound-box-india/releases/latest)
-[![Android](https://img.shields.io/badge/Android-8.0%2B-0B1E40?style=for-the-badge&logo=android&logoColor=white)](https://github.com/shiv-dev786/sound-box-india/releases/latest)
-[![Offline](https://img.shields.io/badge/Storage-100%25%20Offline-F37021?style=for-the-badge)](#100-offline-local-storage--aes-256-encryption)
-[![Play Protect Safe](https://img.shields.io/badge/Google%20Play%20Protect-Safe%20Permissions-1446A0?style=for-the-badge)](#play-protect-safe-permissions)
-
-**Download Latest Android Soundbox APK (`v1.0.0`):**  
-👉 [**Download SoundBoxIndia-v1.0.0.apk from GitHub Releases**](https://github.com/shiv-dev786/sound-box-india/releases/latest)
-
+  <img src="assets/app_icon.png" alt="Sound Box India App Icon" width="140" height="140" />
+  <h1>Sound Box India — Offline UPI Soundbox App for Android</h1>
+  <p><strong>Free, 100% Offline UPI Voice Alert &amp; Payment Sound Box App for Indian Shopkeepers — Instant Hindi, English &amp; Hinglish Audio Alerts, 300% Loud Mode, Printable NPCI UPI QR Standee &amp; AES-256 Encrypted Local Storage.</strong></p>
+  <p>
+    <a href="https://github.com/shiv-dev786/sound-box-india/releases/latest"><img src="https://img.shields.io/github/v/release/shiv-dev786/sound-box-india?color=107C41&label=Download%20APK&style=for-the-badge" alt="Latest Release" /></a>
+    <a href="https://github.com/shiv-dev786/sound-box-india/releases/latest"><img src="https://img.shields.io/badge/Android-8.0%2B-0B1E40?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0+" /></a>
+    <a href="#100-offline-local-storage--aes-256-encryption"><img src="https://img.shields.io/badge/Storage-100%25%20Offline-F37021?style=for-the-badge" alt="100% Offline" /></a>
+    <a href="#play-protect-safe-permissions"><img src="https://img.shields.io/badge/Google%20Play%20Protect-Safe%20Permissions-1446A0?style=for-the-badge" alt="Play Protect Safe Permissions" /></a>
+  </p>
+  <p>
+    <strong>Download Latest Android Soundbox APK (<code>v1.0.0</code>):</strong><br />
+    👉 <a href="https://github.com/shiv-dev786/sound-box-india/releases/latest"><strong>Download SoundBoxIndia-v1.0.0.apk from GitHub Releases</strong></a>
+  </p>
 </div>
 
 ---
@@ -30,9 +28,17 @@ Whenever a customer pays via **Google Pay (GPay), PhonePe, Paytm, BHIM UPI, Amaz
 
 ## App Screenshots
 
+<p align="center">
+  <img src="assets/screenshots/home_dashboard.png" alt="Sound Box India Home Dashboard" width="175" />
+  <img src="assets/screen_popup.png" alt="Full-Screen Payment Pop-Up" width="175" />
+  <img src="assets/screenshots/alert_settings.png" alt="Sound Box India Alert Settings" width="175" />
+  <img src="assets/screenshots/upi_qr_standee.png" alt="Sound Box India NPCI UPI QR Standee" width="175" />
+  <img src="assets/screenshots/privacy_security.png" alt="Sound Box India Privacy and Security" width="175" />
+</p>
+
 | Home Dashboard | Full-Screen Payment Pop-Up | Voice & 300% Loud Alerts | Printable NPCI UPI QR | Privacy & AES-256 Security |
 | :---: | :---: | :---: | :---: | :---: |
-| ![Sound Box India Home Dashboard](assets/screenshots/home_dashboard.png) | ![Full-Screen Payment Pop-Up](assets/screen_popup.png) | ![Sound Box India Alert Settings](assets/screenshots/alert_settings.png) | ![Sound Box India NPCI UPI QR Standee](assets/screenshots/upi_qr_standee.png) | ![Sound Box India Privacy and Security](assets/screenshots/privacy_security.png) |
+| Live daily collection & 1-tap test sound | Instant payment received receipt overlay | Hindi, English & Hinglish + 300% Loud Mode | Universal NPCI QR code & shop standee | AES-256-GCM local encryption & app lock |
 
 ---
 
