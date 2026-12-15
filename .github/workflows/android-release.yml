@@ -20,6 +20,11 @@ on:
         type: boolean
         required: false
         default: true
+      require_release_signing:
+        description: "Fail immediately if SOUNDBOX_* release signing secrets are not configured"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -49,20 +54,27 @@ jobs:
           SOUNDBOX_STORE_PASSWORD: ${{ secrets.SOUNDBOX_STORE_PASSWORD }}
           SOUNDBOX_KEY_ALIAS: ${{ secrets.SOUNDBOX_KEY_ALIAS }}
           SOUNDBOX_KEY_PASSWORD: ${{ secrets.SOUNDBOX_KEY_PASSWORD }}
+          FORCE_RELEASE_SIGNING: ${{ github.event_name == 'workflow_dispatch' && inputs.require_release_signing || false }}
         run: |
           set -euo pipefail
           MISSING=""
-          [ -z "${SOUNDBOX_KEYSTORE_BASE64:-}" ] && MISSING="${MISSING} SOUNDBOX_KEYSTORE_BASE64"
-          [ -z "${SOUNDBOX_KEY_ALIAS:-}" ] && MISSING="${MISSING} SOUNDBOX_KEY_ALIAS"
-          [ -z "${SOUNDBOX_STORE_PASSWORD:-}" ] && MISSING="${MISSING} SOUNDBOX_STORE_PASSWORD"
-          [ -z "${SOUNDBOX_KEY_PASSWORD:-}" ] && MISSING="${MISSING} SOUNDBOX_KEY_PASSWORD"
-          if [ -n "$MISSING" ]; then
-            echo "::notice::Release signing secrets are not yet configured (missing:${MISSING}). Continuing with standard debug/fallback build output. Add SOUNDBOX_KEYSTORE_BASE64, SOUNDBOX_KEY_ALIAS, SOUNDBOX_STORE_PASSWORD, and SOUNDBOX_KEY_PASSWORD in Settings > Secrets and variables > Actions to enable release signing."
+          MISSING_COUNT=0
+          if [ -z "${SOUNDBOX_KEYSTORE_BASE64:-}" ]; then MISSING="${MISSING} SOUNDBOX_KEYSTORE_BASE64"; MISSING_COUNT=$((MISSING_COUNT + 1)); fi
+          if [ -z "${SOUNDBOX_KEY_ALIAS:-}" ]; then MISSING="${MISSING} SOUNDBOX_KEY_ALIAS"; MISSING_COUNT=$((MISSING_COUNT + 1)); fi
+          if [ -z "${SOUNDBOX_STORE_PASSWORD:-}" ]; then MISSING="${MISSING} SOUNDBOX_STORE_PASSWORD"; MISSING_COUNT=$((MISSING_COUNT + 1)); fi
+          if [ -z "${SOUNDBOX_KEY_PASSWORD:-}" ]; then MISSING="${MISSING} SOUNDBOX_KEY_PASSWORD"; MISSING_COUNT=$((MISSING_COUNT + 1)); fi
+
+          if [ "$MISSING_COUNT" -gt 0 ]; then
+            if [ "$MISSING_COUNT" -lt 4 ] || [ "${FORCE_RELEASE_SIGNING}" = "true" ]; then
+              echo "::error::Release signing secrets are incomplete or required (missing:${MISSING}). Configure SOUNDBOX_KEYSTORE_BASE64, SOUNDBOX_KEY_ALIAS, SOUNDBOX_STORE_PASSWORD, and SOUNDBOX_KEY_PASSWORD in Settings > Secrets and variables > Actions."
+              exit 1
+            fi
+            echo "::warning::Release signing secrets are not yet configured (missing:${MISSING}). Continuing with standard debug/fallback build output. Add SOUNDBOX_KEYSTORE_BASE64, SOUNDBOX_KEY_ALIAS, SOUNDBOX_STORE_PASSWORD, and SOUNDBOX_KEY_PASSWORD in Settings > Secrets and variables > Actions to sign releases with your permanent release key."
             if [ ! -f "debug.keystore" ] && [ -f "debug.keystore.base64" ]; then
               tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
               echo "[Signing] Prepared standard debug keystore fallback for installable APK output."
             else
-              echo "[Signing] Continuing without release keystore (standard fallback build output)."
+              echo "[Signing] Continuing without release keystore (standard debug fallback build output)."
             fi
             echo "signing_mode=fallback" >> "$GITHUB_OUTPUT"
             echo "require_release_signing=false" >> "$GITHUB_OUTPUT"
@@ -83,9 +95,13 @@ jobs:
             exit 1
           fi
 
-          KEYSTORE_INFO=$(LC_ALL=C keytool -list -v -keystore "$KEYSTORE_PATH" -storepass:env SOUNDBOX_STORE_PASSWORD -alias "$SOUNDBOX_KEY_ALIAS")
-          DETECTED_TYPE=$(printf '%s\n' "$KEYSTORE_INFO" | awk -F': ' '/Keystore type:/ {gsub(/[ \r\t]/, "", $2); print $2; exit}')
+          # Query without -alias first so keytool prints `Keystore type:` (suppressed when -alias is passed).
+          STORE_SUMMARY=$(LC_ALL=C keytool -list -keystore "$KEYSTORE_PATH" -storepass:env SOUNDBOX_STORE_PASSWORD)
+          DETECTED_TYPE=$(printf '%s\n' "$STORE_SUMMARY" | awk -F': ' '/Keystore type:/ {gsub(/[ \r\t]/, "", $2); print $2; exit}')
           STORE_TYPE="${DETECTED_TYPE:-PKCS12}"
+
+          # Verify the configured alias exists and extract its certificate SHA-256 fingerprint.
+          KEYSTORE_INFO=$(LC_ALL=C keytool -list -v -keystore "$KEYSTORE_PATH" -storepass:env SOUNDBOX_STORE_PASSWORD -alias "$SOUNDBOX_KEY_ALIAS")
           EXPECTED_SHA256=$(printf '%s\n' "$KEYSTORE_INFO" | awk -F'SHA256: ' '/SHA256:/ {gsub(/[: \r\t]/, "", $2); print tolower($2); exit}')
           if [ -z "$EXPECTED_SHA256" ]; then
             echo "::error::Unable to extract SHA-256 certificate fingerprint from configured release keystore."
@@ -174,6 +190,13 @@ jobs:
           SHA_TARGET="${APK_TARGET}.sha256"
           cp "$APK_SOURCE" "$APK_TARGET"
 
+          ZIPALIGN=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name zipalign 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$ZIPALIGN" ]; then
+            echo "Verifying APK zipalign (4-byte + 16KB page alignment)..."
+            "$ZIPALIGN" -c -P 16 4 "$APK_TARGET"
+            echo "[Alignment] zipalign verification passed."
+          fi
+
           APKSIGNER=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
           if [ "$SIGNING_MODE" = "release" ]; then
             if [ -z "$APKSIGNER" ]; then
@@ -187,6 +210,10 @@ jobs:
               echo "::error::Refusing to publish an APK signed with Android Debug certificate."
               exit 1
             fi
+            if ! printf '%s\n' "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"; then
+              echo "::error::Release APK is missing APK Signature Scheme v2."
+              exit 1
+            fi
             ACTUAL_SHA256=$(printf '%s\n' "$VERIFY_OUT" | awk -F'SHA-256 digest: ' '/Signer #1 certificate SHA-256 digest:/ {gsub(/[ \r\t]/, "", $2); print tolower($2); exit}')
             if [ -z "$ACTUAL_SHA256" ] || [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
               echo "::error::APK signing certificate SHA-256 mismatch! Expected=${EXPECTED_SHA256}, Actual=${ACTUAL_SHA256}"
@@ -198,7 +225,7 @@ jobs:
           else
             echo "[Signing] Note: Release signing secrets are not yet configured; skipping release certificate verification."
             if [ -n "$APKSIGNER" ]; then
-              "$APKSIGNER" verify --print-certs "$APK_TARGET" || echo "[Signing] APK is unsigned fallback output."
+              "$APKSIGNER" verify --verbose --print-certs "$APK_TARGET" || echo "[Signing] APK is unsigned fallback output."
             fi
           fi
 
