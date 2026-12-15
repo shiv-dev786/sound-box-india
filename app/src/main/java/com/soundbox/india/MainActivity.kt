@@ -876,7 +876,7 @@ private fun MainScaffold(
                         dismissedUpdateTag = null
                         viewModel.checkForUpdates()
                     },
-                    onOpenReleasesPage = { viewModel.openOfficialReleasesPage() },
+                    onOpenReleasesPage = { viewModel.installUpdateNow() },
                     onShareApp = {
                         shareText(
                             context,
@@ -974,6 +974,7 @@ private fun MainScaffold(
                         state = updateState,
                         onBack = { navController.popBackStack() },
                         onCheck = { viewModel.checkForUpdates() },
+                        onInstallUpdate = { viewModel.installUpdateNow() },
                         onOpenReleasesPage = { viewModel.openOfficialReleasesPage() },
                         onDismiss = { viewModel.dismissUpdate() }
                     )
@@ -1122,10 +1123,10 @@ private fun MainScaffold(
                     )
                     Spacer(Modifier.height(4.dp))
                     SaffronButton(
-                        text = "Download Update in Browser",
+                        text = "Install update now",
                         onClick = {
                             dismissedUpdateTag = availableUpdate.release.versionName
-                            viewModel.openOfficialReleasesPage()
+                            viewModel.installUpdateNow()
                         },
                         modifier = Modifier
                             .fillMaxWidth()

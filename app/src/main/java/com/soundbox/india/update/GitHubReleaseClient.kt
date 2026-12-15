@@ -2,20 +2,16 @@ package com.soundbox.india.update
 
 import com.soundbox.india.BuildConfig
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.FileOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import kotlin.coroutines.coroutineContext
 
 /**
- * Queries the public GitHub Releases API to check whether a newer release of Sound Box India is
- * available and streams verified release APKs over HTTPS from allow-listed GitHub hosts only.
+ * Queries the public GitHub Releases API over HTTPS (allow-listed GitHub hosts only) to check
+ * whether a newer release of Sound Box India is available.
  */
 class GitHubReleaseClient(
     private val owner: String,
@@ -46,89 +42,6 @@ class GitHubReleaseClient(
                     readLimited(stream, MAX_METADATA_BYTES).toString(Charsets.UTF_8)
                 }
                 parseRelease(text)
-            } finally {
-                connection.disconnect()
-            }
-        }
-    }
-
-    /**
-     * Downloads the release APK completely to a `.part` temporary file and atomically renames it
-     * to [destination] only after all bytes are flushed and verified.
-     */
-    suspend fun downloadApk(
-        url: String,
-        destination: File,
-        expectedSize: Long = 0L,
-        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
-    ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (!UpdateLogic.isAllowedHttpsUrl(url)) {
-                throw UpdateException(DOWNLOAD_FRIENDLY_ERROR)
-            }
-            val parent = destination.parentFile
-                ?: throw UpdateException(DOWNLOAD_FRIENDLY_ERROR)
-            parent.mkdirs()
-
-            val tempFile = File(parent, "${destination.name}.part")
-            if (tempFile.exists()) tempFile.delete()
-            if (destination.exists()) destination.delete()
-
-            val connection = openFollowingRedirects(url, ACCEPT_BINARY, allow404 = false)
-                ?: throw UpdateException(DOWNLOAD_FRIENDLY_ERROR)
-
-            try {
-                val contentLength = connection.contentLengthLong.takeIf { it > 0L } ?: expectedSize
-                if (contentLength > MAX_APK_BYTES) {
-                    throw UpdateException(DOWNLOAD_FRIENDLY_ERROR)
-                }
-
-                var totalRead = 0L
-                var lastReportMs = 0L
-                connection.inputStream.use { input ->
-                    FileOutputStream(tempFile).use { output ->
-                        val buffer = ByteArray(32 * 1024)
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            totalRead += read
-                            if (totalRead > MAX_APK_BYTES) {
-                                throw UpdateException(DOWNLOAD_FRIENDLY_ERROR)
-                            }
-                            output.write(buffer, 0, read)
-                            val now = System.currentTimeMillis()
-                            if (now - lastReportMs >= 120L) {
-                                lastReportMs = now
-                                onProgress(totalRead, contentLength)
-                            }
-                        }
-                        output.flush()
-                        runCatching { output.fd.sync() }
-                    }
-                }
-
-                if (totalRead <= 0L) {
-                    throw UpdateException("Downloaded update file was empty. Please try again.")
-                }
-                if (contentLength > 0L && totalRead != contentLength) {
-                    throw UpdateException("Update download was incomplete. Please try again.")
-                }
-
-                onProgress(totalRead, if (contentLength > 0L) contentLength else totalRead)
-
-                if (!tempFile.renameTo(destination)) {
-                    tempFile.copyTo(destination, overwrite = true)
-                    tempFile.delete()
-                }
-                if (!destination.isFile || destination.length() != totalRead) {
-                    throw UpdateException("Could not save the downloaded update file.")
-                }
-                destination
-            } catch (error: Throwable) {
-                runCatching { tempFile.delete() }
-                runCatching { destination.delete() }
-                throw error
             } finally {
                 connection.disconnect()
             }
@@ -238,19 +151,15 @@ class GitHubReleaseClient(
     companion object {
         const val OFFLINE_FRIENDLY_ERROR =
             "Unable to check right now. Please check your internet connection."
-        const val DOWNLOAD_FRIENDLY_ERROR =
-            "Unable to download the update right now. Please check your internet connection or use Browser Download."
         const val BROWSER_OPEN_FRIENDLY_ERROR =
             "Unable to open the releases page right now. Please check your browser settings."
 
         private val OWNER = Regex("[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?")
         private val REPO = Regex("[A-Za-z0-9._-]{1,100}")
         private const val ACCEPT_JSON = "application/vnd.github+json"
-        private const val ACCEPT_BINARY = "application/octet-stream"
         private const val CONNECT_TIMEOUT_MS = 12_000
         private const val READ_TIMEOUT_MS = 30_000
         private const val MAX_REDIRECTS = 5
         private const val MAX_METADATA_BYTES = 1_000_000L
-        private const val MAX_APK_BYTES = 150L * 1024L * 1024L
     }
 }

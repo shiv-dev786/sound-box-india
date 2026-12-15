@@ -43,6 +43,22 @@ object UpdateLogic {
         return false
     }
 
+    /**
+     * Authoritative update comparison: when the remote release declares a positive Android
+     * `versionCode`, compare `versionCode` strictly so Android never attempts a downgrade.
+     * Fall back to semantic version comparison only when no `versionCode` is present.
+     */
+    fun isReleaseNewer(
+        latestCode: Int,
+        latestName: String,
+        installedCode: Int,
+        installedName: String
+    ): Boolean = if (latestCode > 0) {
+        isNewer(latestCode, installedCode)
+    } else {
+        isSemverNewer(latestName, installedName)
+    }
+
     private fun parseSemverParts(raw: String): List<Int> {
         val clean = raw.trim().removePrefix("v").removePrefix("V")
             .substringBefore('-')
@@ -65,6 +81,22 @@ object UpdateLogic {
         if (uri.port != -1 && uri.port != 443) return false
         val host = uri.host?.lowercase(Locale.ROOT) ?: return false
         return host in ALLOWED_UPDATE_HOSTS
+    }
+
+    /**
+     * Resolves the direct HTTPS APK download URL for the "Install update now" browser action,
+     * falling back cleanly to the release page URL or official releases URL if no direct `.apk`
+     * asset URL is present or allow-listed.
+     */
+    fun resolveApkDownloadUrl(
+        apkUrl: String?,
+        releasePageUrl: String?,
+        fallbackUrl: String = ApkInstaller.OFFICIAL_RELEASES_URL
+    ): String {
+        apkUrl?.trim()?.takeIf { isAllowedHttpsUrl(it) }?.let { return it }
+        releasePageUrl?.trim()?.takeIf { isAllowedHttpsUrl(it) }?.let { return it }
+        fallbackUrl.trim().takeIf { isAllowedHttpsUrl(it) }?.let { return it }
+        return ApkInstaller.OFFICIAL_RELEASES_URL
     }
 
     /**

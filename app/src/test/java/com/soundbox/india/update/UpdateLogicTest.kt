@@ -122,6 +122,42 @@ class UpdateLogicTest {
     }
 
     @Test
+    fun `versionCode is authoritative when present and semver is fallback only`() {
+        // Higher versionCode is newer even with same versionName
+        assertTrue(UpdateLogic.isReleaseNewer(6, "1.0.0", 5, "1.0.0"))
+        // Lower versionCode must NOT be treated as newer even if tag semver looks higher
+        assertFalse(UpdateLogic.isReleaseNewer(4, "1.0.1", 5, "1.0.0"))
+        // Equal versionCode is up to date
+        assertFalse(UpdateLogic.isReleaseNewer(5, "1.0.0", 5, "1.0.0"))
+        // Missing versionCode (0) falls back to semver comparison
+        assertTrue(UpdateLogic.isReleaseNewer(0, "1.0.1", 5, "1.0.0"))
+        assertFalse(UpdateLogic.isReleaseNewer(0, "1.0.0", 5, "1.0.0"))
+    }
+
+    @Test
+    fun `install update resolves direct github apk download url before release page fallback`() {
+        val directApk = "https://github.com/shiv-dev786/sound-box-india/releases/download/v1.0.0/SoundBoxIndia-v1.0.0.apk"
+        val releasePage = "https://github.com/shiv-dev786/sound-box-india/releases/tag/v1.0.0"
+
+        assertEquals(
+            directApk,
+            UpdateLogic.resolveApkDownloadUrl(directApk, releasePage)
+        )
+        assertEquals(
+            releasePage,
+            UpdateLogic.resolveApkDownloadUrl(null, releasePage)
+        )
+        assertEquals(
+            releasePage,
+            UpdateLogic.resolveApkDownloadUrl("https://evil.example.com/fake.apk", releasePage)
+        )
+        assertEquals(
+            ApkInstaller.OFFICIAL_RELEASES_URL,
+            UpdateLogic.resolveApkDownloadUrl("http://github.com/insecure.apk", "http://insecure.example.com")
+        )
+    }
+
+    @Test
     fun `byte formatting`() {
         assertEquals("0 B", UpdateLogic.formatBytes(0))
         assertEquals("512 B", UpdateLogic.formatBytes(512))

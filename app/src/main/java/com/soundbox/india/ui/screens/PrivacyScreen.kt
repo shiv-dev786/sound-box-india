@@ -950,7 +950,7 @@ private fun AppUpdateCard(
                 }
                 Spacer(Modifier.height(10.dp))
                 SaffronButton(
-                    text = "Download Update in Browser",
+                    text = "Install update now",
                     onClick = onOpenReleasesPage,
                     icon = Icons.Filled.Download,
                     modifier = Modifier

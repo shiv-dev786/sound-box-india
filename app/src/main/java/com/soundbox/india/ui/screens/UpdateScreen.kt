@@ -52,6 +52,7 @@ fun UpdateScreen(
     state: UpdateState,
     onBack: () -> Unit,
     onCheck: () -> Unit,
+    onInstallUpdate: () -> Unit = {},
     onOpenReleasesPage: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -163,8 +164,8 @@ fun UpdateScreen(
                             Spacer(Modifier.height(12.dp))
                         }
                         NeonButton(
-                            text = "Download Update in Browser",
-                            onClick = onOpenReleasesPage,
+                            text = "Install update now",
+                            onClick = onInstallUpdate,
                             icon = Icons.Filled.Download,
                             modifier = Modifier
                                 .fillMaxWidth()

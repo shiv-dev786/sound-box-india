@@ -507,7 +507,7 @@ private fun SettingsUpdateCard(
                 }
                 Spacer(Modifier.height(10.dp))
                 SaffronButton(
-                    text = "Download Update in Browser",
+                    text = "Install update now",
                     onClick = onOpenReleasesPage,
                     icon = Icons.Filled.Download,
                     modifier = Modifier
@@ -536,6 +536,15 @@ private fun SettingsUpdateCard(
                     onClick = onCheck,
                     icon = Icons.Filled.Refresh,
                     modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                NeonOutlineButton(
+                    text = "Open Official Releases Page",
+                    onClick = onOpenReleasesPage,
+                    icon = Icons.Filled.Download,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_open_releases_fallback_button")
                 )
             }
         }

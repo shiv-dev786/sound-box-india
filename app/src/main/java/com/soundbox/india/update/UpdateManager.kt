@@ -46,10 +46,13 @@ class UpdateManager(
                         return@onSuccess
                     }
                     lastRelease = release
-                    val newerByCode = release.versionCode > 0 &&
-                        UpdateLogic.isNewer(release.versionCode, BuildConfig.VERSION_CODE)
-                    val newerBySemver = UpdateLogic.isSemverNewer(release.versionName, BuildConfig.VERSION_NAME)
-                    _state.value = if (newerByCode || newerBySemver) {
+                    val isNewer = UpdateLogic.isReleaseNewer(
+                        latestCode = release.versionCode,
+                        latestName = release.versionName,
+                        installedCode = BuildConfig.VERSION_CODE,
+                        installedName = BuildConfig.VERSION_NAME
+                    )
+                    _state.value = if (isNewer) {
                         UpdateState.Available(release, BuildConfig.VERSION_CODE)
                     } else {
                         UpdateState.UpToDate(BuildConfig.VERSION_NAME)
@@ -58,6 +61,24 @@ class UpdateManager(
                 .onFailure {
                     _state.value = UpdateState.Failed(GitHubReleaseClient.OFFLINE_FRIENDLY_ERROR)
                 }
+        }
+    }
+
+    /**
+     * Opens the direct GitHub Release APK download URL in the system browser/downloader so Android
+     * handles the download and install smoothly without needing `REQUEST_INSTALL_PACKAGES`.
+     */
+    fun installUpdateNow() {
+        val fallbackPageUrl = lastRelease?.releasePageUrl ?: client.latestReleasesPageUrl()
+        ApkInstaller.openApkDownload(
+            context = context,
+            apkDownloadUrl = lastRelease?.apkUrl,
+            fallbackUrl = fallbackPageUrl
+        ).onFailure {
+            _state.value = UpdateState.Failed(
+                GitHubReleaseClient.BROWSER_OPEN_FRIENDLY_ERROR,
+                lastRelease
+            )
         }
     }
 

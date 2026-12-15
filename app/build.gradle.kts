@@ -60,7 +60,7 @@ android {
         applicationId = "com.soundbox.india"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
+        versionCode = 5
         versionName = "1.0.0"
 
         buildConfigField("String", "UPDATE_GITHUB_OWNER", "\"${updateRepoProperty("soundbox.update.githubOwner", "shiv-dev786")}\"")
@@ -193,7 +193,7 @@ gradle.taskGraph.whenReady {
             logger.lifecycle("[SoundBox Signing] Applying RELEASE signing config")
             logger.lifecycle("[SoundBox Signing]   Keystore path : ${configuredReleaseStoreFile?.path}")
             logger.lifecycle("[SoundBox Signing]   Keystore type : $activeType")
-            logger.lifecycle("[SoundBox Signing]   Key alias     : $activeAlias")
+            logger.lifecycle("[SoundBox Signing]   Key alias     : ${if (activeAlias.isNotBlank()) "configured" else "missing"}")
             logger.lifecycle("[SoundBox Signing]   Strict guard  : requireReleaseSigning=$requireReleaseSigning")
         } else {
             logger.lifecycle(
