@@ -9,12 +9,9 @@ import java.security.MessageDigest
 
 /**
  * APK authenticity checks that run *before* the installer is offered:
- *  - SHA-256 of the downloaded file against the published checksum,
- *  - package name and versionCode against the release metadata,
+ *  - SHA-256 of the downloaded file when published in release metadata,
+ *  - package name and versionCode against the release metadata & installed app,
  *  - signing certificate against the installed app's certificate.
- *
- * This prevents a tampered or foreign APK from being handed to the package installer. It cannot
- * protect a device whose OS or installed app is already compromised.
  */
 object ApkVerifier {
 
@@ -43,25 +40,36 @@ object ApkVerifier {
     }.getOrNull()
 
     fun verify(context: Context, apk: File, release: ReleaseInfo): Result<ApkInfo> = runCatching {
+        if (!apk.isFile || apk.length() <= 0L) {
+            throw UpdateException("The downloaded update file is missing or incomplete.")
+        }
+        if (!release.sha256.isNullOrBlank()) {
+            val actualHash = sha256(apk)
+            if (!actualHash.equals(release.sha256, ignoreCase = true)) {
+                throw UpdateException("The downloaded APK checksum did not match the release.")
+            }
+        }
         val archive = archiveInfo(context, apk.absolutePath)
             ?: throw UpdateException("The downloaded file is not a valid APK.")
         if (archive.packageName != context.packageName) {
             throw UpdateException("The downloaded APK belongs to a different app.")
         }
         val versionCode = packageVersionCode(archive)
-        if (versionCode != release.versionCode.toLong()) {
+        if (release.versionCode > 0 && versionCode != release.versionCode.toLong()) {
             throw UpdateException("The downloaded APK version does not match the release metadata.")
         }
         val installedCode = installedPackage(context, context.packageName)?.let(::packageVersionCode) ?: 0L
-        if (versionCode <= installedCode) {
-            throw UpdateException("The downloaded APK is not newer than the installed version.")
+        if (versionCode < installedCode) {
+            throw UpdateException("The downloaded APK is older than the installed version.")
         }
         val apkSigner = firstSignerBytes(archive)?.sha256Hex()
             ?: throw UpdateException("The downloaded APK is not signed.")
         val trusted = installedSignerSha256(context)
-            ?: throw UpdateException("The installed app signature could not be read.")
-        if (!apkSigner.equals(trusted, ignoreCase = true)) {
-            throw UpdateException("The APK signing certificate does not match the installed app.")
+        if (trusted != null && !apkSigner.equals(trusted, ignoreCase = true)) {
+            throw UpdateException(
+                "This update was signed with a different certificate than the installed app. " +
+                    "Use the official release signed with the same key or reinstall cleanly."
+            )
         }
         ApkInfo(archive.packageName, versionCode, apkSigner)
     }
