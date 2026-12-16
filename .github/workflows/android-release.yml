@@ -6,56 +6,204 @@ on:
       - main
     tags:
       - "v*"
-  release:
-    types:
-      - published
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag to publish (e.g., v1.0.0)"
+        description: "Optional release tag override (leave blank to derive v<versionName> from Gradle)"
         required: false
-        default: "v1.0.0"
+        default: ""
+        type: string
       publish_release:
-        description: "Create or update a GitHub Release with the built APK"
-        type: boolean
-        required: false
-        default: true
-      require_release_signing:
-        description: "Fail immediately if SOUNDBOX_* release signing secrets are not configured"
-        type: boolean
+        description: "Publish a signed GitHub Release with APK, SHA-256, and update.json"
         required: false
         default: false
+        type: boolean
+      require_release_signing:
+        description: "Fail immediately if permanent SOUNDBOX_* release signing secrets are not configured"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build-and-release:
-    name: Build & Publish Sound Box India APK
+  test:
+    name: Diagnostics & Unit Tests
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
 
     steps:
+      - name: Print workflow diagnostics
+        run: |
+          set -euo pipefail
+          echo "=== Workflow Diagnostics ==="
+          echo "Trigger event : ${{ github.event_name }}"
+          echo "Commit SHA    : ${{ github.sha }}"
+          echo "Ref           : ${{ github.ref }}"
+          echo "Ref name      : ${{ github.ref_name }}"
+          echo "Repository    : ${{ github.repository }}"
+          echo "Working dir   : $(pwd)"
+
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           java-version: "17"
           distribution: "temurin"
 
-      - name: Configure APK signing
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify build toolchain & R8 hardening configuration
+        run: |
+          set -euo pipefail
+          if [ ! -f "./gradlew" ]; then
+            echo "::error::Gradle wrapper script ./gradlew is missing at repository root."
+            exit 1
+          fi
+          chmod +x ./gradlew
+          echo "=== Java & Gradle Versions ==="
+          java -version
+          ./gradlew --version --no-daemon
+
+          if ! grep -Eq 'isMinifyEnabled\s*=\s*true' app/build.gradle.kts; then
+            echo "::error::R8 minification (isMinifyEnabled = true) must be enabled in app/build.gradle.kts release buildType."
+            exit 1
+          fi
+          if ! grep -Eq 'isShrinkResources\s*=\s*true' app/build.gradle.kts; then
+            echo "::error::Resource shrinking (isShrinkResources = true) must be enabled in app/build.gradle.kts release buildType."
+            exit 1
+          fi
+          echo "[Config] Verified R8 minification & resource shrinking are enabled."
+
+      - name: Run unit tests
+        run: |
+          set -euo pipefail
+          ./gradlew :app:testDebugUnitTest --no-daemon
+          TEST_RESULT=$(python3 -c '
+          import glob, xml.etree.ElementTree as ET
+          files = glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml")
+          tests = failures = errors = skipped = 0
+          for f in files:
+              root = ET.parse(f).getroot()
+              tests += int(root.attrib.get("tests", 0))
+              failures += int(root.attrib.get("failures", 0))
+              errors += int(root.attrib.get("errors", 0))
+              skipped += int(root.attrib.get("skipped", 0))
+          print(f"total={tests} passed={tests - failures - errors - skipped} failures={failures} errors={errors} skipped={skipped}")
+          ')
+          echo "=== Test Result ==="
+          echo "[Tests] ${TEST_RESULT}"
+          {
+            echo "### Unit Tests (\`:app:testDebugUnitTest\`)"
+            echo "- Result: \`${TEST_RESULT}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build_release:
+    name: Build & Verify Release APK
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version_name: ${{ steps.meta.outputs.version_name }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+      apk_name: ${{ steps.meta.outputs.apk_name }}
+      signing_mode: ${{ steps.signing.outputs.signing_mode }}
+      cert_sha256: ${{ steps.apk.outputs.cert_sha256 }}
+      apk_sha256: ${{ steps.apk.outputs.apk_sha256 }}
+      apk_path: ${{ steps.apk.outputs.apk_path }}
+      sha_path: ${{ steps.apk.outputs.sha_path }}
+      manifest_path: ${{ steps.apk.outputs.manifest_path }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve version metadata from Gradle
+        id: meta
+        run: |
+          set -euo pipefail
+          VER_NAME=$(python3 -c '
+          import re, sys
+          txt = open("app/build.gradle.kts", encoding="utf-8").read()
+          m = re.search(r"versionName\s*=\s*\"([^\"]+)\"", txt)
+          print(m.group(1) if m else "")
+          ')
+          VER_CODE=$(python3 -c '
+          import re
+          txt = open("app/build.gradle.kts", encoding="utf-8").read()
+          m = re.search(r"versionCode\s*=\s*(\d+)", txt)
+          print(m.group(1) if m else "")
+          ')
+          if [ -z "$VER_NAME" ] || [ -z "$VER_CODE" ]; then
+            echo "::error::Could not resolve versionName/versionCode from app/build.gradle.kts"
+            exit 1
+          fi
+
+          EXPECTED_TAG="v${VER_NAME}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            if [ "$TAG" != "$EXPECTED_TAG" ]; then
+              echo "::error::Git tag (${TAG}) does not match Gradle versionName (${EXPECTED_TAG}). Update versionName/versionCode before tagging."
+              exit 1
+            fi
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${{ inputs.release_tag }}" ]; then
+            TAG="${{ inputs.release_tag }}"
+            if [ "$TAG" != "$EXPECTED_TAG" ]; then
+              echo "::error::Input release_tag (${TAG}) does not match Gradle versionName (${EXPECTED_TAG}). Update app/build.gradle.kts or leave release_tag blank."
+              exit 1
+            fi
+          else
+            TAG="$EXPECTED_TAG"
+          fi
+
+          echo "=== Release Metadata ==="
+          echo "Tag          : ${TAG}"
+          echo "versionName  : ${VER_NAME}"
+          echo "versionCode  : ${VER_CODE}"
+          echo "APK filename : SoundBoxIndia-${TAG}.apk"
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=SoundBoxIndia-${TAG}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Configure and validate release signing
         id: signing
         env:
           SOUNDBOX_KEYSTORE_BASE64: ${{ secrets.SOUNDBOX_KEYSTORE_BASE64 }}
           SOUNDBOX_STORE_PASSWORD: ${{ secrets.SOUNDBOX_STORE_PASSWORD }}
           SOUNDBOX_KEY_ALIAS: ${{ secrets.SOUNDBOX_KEY_ALIAS }}
           SOUNDBOX_KEY_PASSWORD: ${{ secrets.SOUNDBOX_KEY_PASSWORD }}
-          FORCE_RELEASE_SIGNING: ${{ github.event_name == 'workflow_dispatch' && inputs.require_release_signing || false }}
+          IS_TAG_PUSH: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          DISPATCH_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
+          DISPATCH_REQUIRE_SIGNING: ${{ github.event_name == 'workflow_dispatch' && inputs.require_release_signing }}
         run: |
           set -euo pipefail
+          REQUIRE_SIGNING="false"
+          if [ "$IS_TAG_PUSH" = "true" ] || [ "$DISPATCH_PUBLISH" = "true" ] || [ "$DISPATCH_REQUIRE_SIGNING" = "true" ]; then
+            REQUIRE_SIGNING="true"
+          fi
+
           MISSING=""
           MISSING_COUNT=0
           if [ -z "${SOUNDBOX_KEYSTORE_BASE64:-}" ]; then MISSING="${MISSING} SOUNDBOX_KEYSTORE_BASE64"; MISSING_COUNT=$((MISSING_COUNT + 1)); fi
@@ -64,33 +212,28 @@ jobs:
           if [ -z "${SOUNDBOX_KEY_PASSWORD:-}" ]; then MISSING="${MISSING} SOUNDBOX_KEY_PASSWORD"; MISSING_COUNT=$((MISSING_COUNT + 1)); fi
 
           if [ "$MISSING_COUNT" -gt 0 ]; then
-            if [ "$MISSING_COUNT" -lt 4 ] || [ "${FORCE_RELEASE_SIGNING}" = "true" ]; then
-              echo "::error::Release signing secrets are incomplete or required (missing:${MISSING}). Configure SOUNDBOX_KEYSTORE_BASE64, SOUNDBOX_KEY_ALIAS, SOUNDBOX_STORE_PASSWORD, and SOUNDBOX_KEY_PASSWORD in Settings > Secrets and variables > Actions."
+            if [ "$MISSING_COUNT" -lt 4 ] || [ "$REQUIRE_SIGNING" = "true" ]; then
+              echo "::error::Release signing secrets are missing or incomplete (missing:${MISSING}). Configure SOUNDBOX_KEYSTORE_BASE64, SOUNDBOX_KEY_ALIAS, SOUNDBOX_STORE_PASSWORD, and SOUNDBOX_KEY_PASSWORD in Settings > Secrets and variables > Actions."
               exit 1
             fi
-            echo "::warning::Release signing secrets are not yet configured (missing:${MISSING}). Falling back to deterministic debug keystore signing so the APK remains installable. Add SOUNDBOX_KEYSTORE_BASE64, SOUNDBOX_KEY_ALIAS, SOUNDBOX_STORE_PASSWORD, and SOUNDBOX_KEY_PASSWORD in Settings > Secrets and variables > Actions to sign releases with your permanent release key."
-            CREATED_FALLBACK_KEYSTORE="false"
+            echo "::warning::Permanent release signing secrets are not configured (missing:${MISSING}). Running CI build verification with fallback verification keystore only; public GitHub Release publishing will be skipped."
+            CREATED_FALLBACK="false"
             if [ ! -f "debug.keystore" ]; then
               if [ -f "debug.keystore.base64" ]; then
                 tr -d '\r\n\t "' < debug.keystore.base64 | base64 --decode > debug.keystore
-                echo "[Signing] Decoded repository debug.keystore.base64 for installable fallback APK."
               elif [ -f "${HOME}/.android/debug.keystore" ]; then
                 cp "${HOME}/.android/debug.keystore" debug.keystore
-                echo "[Signing] Copied ${HOME}/.android/debug.keystore for installable fallback APK."
               else
-                keytool -genkeypair -v -keystore debug.keystore \
+                keytool -genkeypair -keystore debug.keystore \
                   -storetype PKCS12 -storepass android \
                   -alias androiddebugkey -keypass android \
                   -keyalg RSA -keysize 2048 -validity 10000 \
                   -dname "CN=Android Debug,O=Android,C=US"
-                echo "[Signing] Generated standard fallback debug.keystore so APK is never unsigned."
               fi
-              CREATED_FALLBACK_KEYSTORE="true"
-            else
-              echo "[Signing] Using existing debug.keystore fallback for installable APK output."
+              CREATED_FALLBACK="true"
             fi
             if [ ! -s "debug.keystore" ]; then
-              echo "::error::Fallback debug.keystore is missing or empty — refusing to build an unsigned APK."
+              echo "::error::Verification keystore is missing or empty."
               exit 1
             fi
             echo "signing_mode=fallback" >> "$GITHUB_OUTPUT"
@@ -98,7 +241,7 @@ jobs:
             echo "store_file=" >> "$GITHUB_OUTPUT"
             echo "store_type=" >> "$GITHUB_OUTPUT"
             echo "expected_cert_sha256=" >> "$GITHUB_OUTPUT"
-            echo "created_fallback_keystore=${CREATED_FALLBACK_KEYSTORE}" >> "$GITHUB_OUTPUT"
+            echo "created_fallback_keystore=${CREATED_FALLBACK}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -106,34 +249,28 @@ jobs:
           (
             umask 077
             if ! printf '%s' "$SOUNDBOX_KEYSTORE_BASE64" | tr -d '\r\n\t "' | base64 --decode > "$KEYSTORE_PATH"; then
-              echo "::error::SOUNDBOX_KEYSTORE_BASE64 is not valid base64 data."
+              echo "::error::SOUNDBOX_KEYSTORE_BASE64 could not be base64-decoded."
               exit 1
             fi
           )
           chmod 600 "$KEYSTORE_PATH"
           if [ ! -s "$KEYSTORE_PATH" ]; then
-            echo "::error::Decoded release keystore is empty. Verify SOUNDBOX_KEYSTORE_BASE64 contains valid base64 keystore bytes."
+            echo "::error::Decoded release keystore file is empty."
             exit 1
           fi
 
-          # Query without -alias first so keytool prints `Keystore type:` (suppressed when -alias is passed).
           STORE_SUMMARY=$(LC_ALL=C keytool -list -keystore "$KEYSTORE_PATH" -storepass:env SOUNDBOX_STORE_PASSWORD)
           DETECTED_TYPE=$(printf '%s\n' "$STORE_SUMMARY" | awk -F': ' '/Keystore type:/ {gsub(/[ \r\t]/, "", $2); print $2; exit}')
           STORE_TYPE="${DETECTED_TYPE:-PKCS12}"
 
-          # Verify the configured alias exists and extract its certificate SHA-256 fingerprint.
           KEYSTORE_INFO=$(LC_ALL=C keytool -list -v -keystore "$KEYSTORE_PATH" -storepass:env SOUNDBOX_STORE_PASSWORD -alias "$SOUNDBOX_KEY_ALIAS")
           EXPECTED_SHA256=$(printf '%s\n' "$KEYSTORE_INFO" | awk -F'SHA256: ' '/SHA256:/ {gsub(/[: \r\t]/, "", $2); print tolower($2); exit}')
           if [ -z "$EXPECTED_SHA256" ]; then
-            echo "::error::Unable to extract SHA-256 certificate fingerprint from configured release keystore."
+            echo "::error::Unable to read SHA-256 certificate fingerprint from configured release keystore."
             exit 1
           fi
 
-          echo "[Signing] Decoded release keystore successfully"
-          echo "[Signing] Keystore path        : ${KEYSTORE_PATH}"
-          echo "[Signing] Keystore type        : ${STORE_TYPE}"
-          echo "[Signing] Key alias            : configured"
-          echo "[Signing] Cert SHA-256         : ${EXPECTED_SHA256}"
+          echo "[Signing] Validated permanent release keystore (type=${STORE_TYPE}, cert SHA-256=${EXPECTED_SHA256})"
           echo "signing_mode=release" >> "$GITHUB_OUTPUT"
           echo "require_release_signing=true" >> "$GITHUB_OUTPUT"
           echo "store_file=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
@@ -141,34 +278,8 @@ jobs:
           echo "expected_cert_sha256=${EXPECTED_SHA256}" >> "$GITHUB_OUTPUT"
           echo "created_fallback_keystore=false" >> "$GITHUB_OUTPUT"
 
-      - name: Resolve version metadata and release tag
-        id: meta
-        run: |
-          set -e
-          VER_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
-          VER_CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts | head -n 1)
-          if [ -z "$VER_NAME" ] || [ -z "$VER_CODE" ]; then
-            echo "::error::Could not parse versionName/versionCode from app/build.gradle.kts"
-            exit 1
-          fi
-          if [ "${GITHUB_EVENT_NAME}" = "release" ] && [ -n "${{ github.event.release.tag_name }}" ]; then
-            TAG="${{ github.event.release.tag_name }}"
-          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.release_tag }}" ]; then
-            TAG="${{ github.event.inputs.release_tag }}"
-          else
-            TAG="v${VER_NAME}"
-          fi
-          echo "Resolved release metadata: tag=${TAG}, versionName=${VER_NAME}, versionCode=${VER_CODE}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
-          echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
-          echo "apk_name=SoundBoxIndia-${TAG}.apk" >> "$GITHUB_OUTPUT"
-
-      - name: Clean caches and build Release APK
+      - name: Build release APK
         env:
-          SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
           SOUNDBOX_REQUIRE_RELEASE_SIGNING: ${{ steps.signing.outputs.require_release_signing }}
           SOUNDBOX_KEYSTORE_PATH: ${{ steps.signing.outputs.store_file }}
           SOUNDBOX_STORE_FILE: ${{ steps.signing.outputs.store_file }}
@@ -176,136 +287,143 @@ jobs:
           SOUNDBOX_STORE_PASSWORD: ${{ secrets.SOUNDBOX_STORE_PASSWORD }}
           SOUNDBOX_KEY_ALIAS: ${{ secrets.SOUNDBOX_KEY_ALIAS }}
           SOUNDBOX_KEY_PASSWORD: ${{ secrets.SOUNDBOX_KEY_PASSWORD }}
-          GRADLE_OPTS: "-Djava.net.preferIPv4Stack=true"
         run: |
           set -euo pipefail
-          if [ "$SIGNING_MODE" = "release" ]; then
-            echo "[Signing] Building release APK with configured release keystore (type=${SOUNDBOX_STORE_TYPE})"
-          else
-            echo "[Signing] Release signing secrets are not yet configured — building with standard debug/fallback signing."
-          fi
-          chmod +x gradlew
-          if ! ./gradlew clean assembleRelease --no-daemon --no-configuration-cache; then
-            echo "::warning::Initial Gradle build failed; clearing local Gradle module cache and retrying with --refresh-dependencies..."
-            rm -rf "${HOME}/.gradle/caches/modules-2"
-            ./gradlew clean assembleRelease --no-daemon --no-configuration-cache --refresh-dependencies --stacktrace
-          fi
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease --no-daemon
 
-      - name: Verify release APK and generate SHA-256 checksum
+      - name: Verify APK, signature, manifest, SHA-256 & update.json
         id: apk
         env:
           SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
           EXPECTED_SHA256: ${{ steps.signing.outputs.expected_cert_sha256 }}
+          VER_NAME: ${{ steps.meta.outputs.version_name }}
+          VER_CODE: ${{ steps.meta.outputs.version_code }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
         run: |
           set -euo pipefail
           mkdir -p dist
-          echo "Built APK outputs:"
-          find app/build/outputs/apk/release -type f -name "*.apk" -ls || true
+
           APK_SOURCE="app/build/outputs/apk/release/app-release.apk"
           if [ ! -s "$APK_SOURCE" ]; then
-            APK_SOURCE=$(find app/build/outputs/apk/release -type f -name "*.apk" ! -name "*-unsigned.apk" | sort | head -n 1)
+            APK_SOURCE=$(find app/build/outputs/apk/release -type f -name "*.apk" ! -name "*-unsigned.apk" | sort | head -n 1 || true)
           fi
           if [ -z "$APK_SOURCE" ] || [ ! -s "$APK_SOURCE" ]; then
-            echo "::error::No signed release APK produced under app/build/outputs/apk/release/. Refusing to publish unsigned output."
+            echo "::error::No signed release APK found under app/build/outputs/apk/release/."
             exit 1
           fi
-          APK_TARGET="dist/${{ steps.meta.outputs.apk_name }}"
+
+          APK_TARGET="dist/${APK_NAME}"
           SHA_TARGET="${APK_TARGET}.sha256"
+          MANIFEST_TARGET="dist/update.json"
           cp "$APK_SOURCE" "$APK_TARGET"
 
-          ZIPALIGN=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name zipalign 2>/dev/null | sort -V | tail -n 1)
+          APK_BYTES=$(wc -c < "$APK_TARGET")
+          echo "[APK] File : ${APK_TARGET} (${APK_BYTES} bytes)"
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          ZIPALIGN=$(find "$SDK_ROOT/build-tools" -name zipalign 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -n "$ZIPALIGN" ]; then
             if "$ZIPALIGN" --help 2>&1 | grep -q -- "-P"; then
-              echo "Verifying APK zipalign (4-byte + 16KB page alignment)..."
               "$ZIPALIGN" -c -P 16 4 "$APK_TARGET"
             else
-              echo "Verifying APK zipalign (4-byte alignment)..."
               "$ZIPALIGN" -c 4 "$APK_TARGET"
             fi
             echo "[Alignment] zipalign verification passed."
           fi
 
-          APKSIGNER=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -z "$APKSIGNER" ]; then
-            echo "::error::apksigner tool not found in Android SDK build-tools"
+            echo "::error::apksigner not found in Android SDK build-tools."
             exit 1
           fi
-          echo "Verifying APK signature with $APKSIGNER..."
-          VERIFY_OUT=$("$APKSIGNER" verify --min-sdk-version 21 --verbose --print-certs "$APK_TARGET")
-          printf '%s\n' "$VERIFY_OUT"
+          VERIFY_OUT=$("$APKSIGNER" verify --min-sdk-version 26 --verbose --print-certs "$APK_TARGET")
           if ! printf '%s\n' "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"; then
-            echo "::error::APK is missing APK Signature Scheme v2."
+            echo "::error::Release APK is missing APK Signature Scheme v2."
             exit 1
           fi
+          CERT_SHA256=$(printf '%s\n' "$VERIFY_OUT" | awk -F'SHA-256 digest: ' '/Signer #1 certificate SHA-256 digest:/ {gsub(/[ \r\t]/, "", $2); print tolower($2); exit}')
+          echo "[Signing] Verified certificate SHA-256: ${CERT_SHA256}"
+
           if [ "$SIGNING_MODE" = "release" ]; then
             if printf '%s\n' "$VERIFY_OUT" | grep -q "CN=Android Debug"; then
               echo "::error::Refusing to publish an APK signed with Android Debug certificate."
               exit 1
             fi
-            ACTUAL_SHA256=$(printf '%s\n' "$VERIFY_OUT" | awk -F'SHA-256 digest: ' '/Signer #1 certificate SHA-256 digest:/ {gsub(/[ \r\t]/, "", $2); print tolower($2); exit}')
-            if [ -z "$ACTUAL_SHA256" ] || [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
-              echo "::error::APK signing certificate SHA-256 mismatch! Expected=${EXPECTED_SHA256}, Actual=${ACTUAL_SHA256}"
+            if [ -z "$CERT_SHA256" ] || [ "$CERT_SHA256" != "$EXPECTED_SHA256" ]; then
+              echo "::error::APK signing certificate fingerprint mismatch (expected=${EXPECTED_SHA256}, actual=${CERT_SHA256})."
               exit 1
             fi
-            echo "[Signing] Verified APK signature : ${APK_TARGET}"
-            echo "[Signing] Verified cert SHA-256  : ${ACTUAL_SHA256}"
-            echo "[Signing] Certificate match      : OK (matches configured release keystore)"
-          else
-            FALLBACK_SHA256=$(printf '%s\n' "$VERIFY_OUT" | awk -F'SHA-256 digest: ' '/Signer #1 certificate SHA-256 digest:/ {gsub(/[ \r\t]/, "", $2); print tolower($2); exit}')
-            echo "[Signing] Note: Signed with fallback keystore (SHA-256=${FALLBACK_SHA256}). Add SOUNDBOX_* secrets for your permanent release key."
           fi
 
-          AAPT2=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1)
-          if [ -n "$AAPT2" ]; then
-            BADGING=$("$AAPT2" dump badging "$APK_TARGET")
-            printf '%s\n' "$BADGING" | head -n 5
-            if ! printf '%s\n' "$BADGING" | grep -q "name='com.soundbox.india'"; then
-              echo "::error::Release APK package name does not match com.soundbox.india"
-              exit 1
-            fi
-            if ! printf '%s\n' "$BADGING" | grep -q "versionCode='${{ steps.meta.outputs.version_code }}'"; then
-              echo "::error::Release APK versionCode does not match ${{ steps.meta.outputs.version_code }}"
-              exit 1
-            fi
-            if ! printf '%s\n' "$BADGING" | grep -q "versionName='${{ steps.meta.outputs.version_name }}'"; then
-              echo "::error::Release APK versionName does not match ${{ steps.meta.outputs.version_name }}"
-              exit 1
-            fi
-            for FORBIDDEN in READ_SMS RECEIVE_SMS QUERY_ALL_PACKAGES MANAGE_EXTERNAL_STORAGE USE_FULL_SCREEN_INTENT FOREGROUND_SERVICE_SPECIAL_USE; do
-              if printf '%s\n' "$BADGING" | grep -q "$FORBIDDEN"; then
-                echo "::error::Forbidden Play Protect-flagged permission found in APK manifest: $FORBIDDEN"
-                exit 1
-              fi
-            done
+          AAPT2=$(find "$SDK_ROOT/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$AAPT2" ]; then
+            echo "::error::aapt2 not found in Android SDK build-tools."
+            exit 1
           fi
+          BADGING=$("$AAPT2" dump badging "$APK_TARGET")
+          if ! printf '%s\n' "$BADGING" | grep -q "name='com.soundbox.india'"; then
+            echo "::error::APK applicationId does not match com.soundbox.india."
+            exit 1
+          fi
+          if ! printf '%s\n' "$BADGING" | grep -q "versionCode='${VER_CODE}'"; then
+            echo "::error::APK versionCode does not match ${VER_CODE}."
+            exit 1
+          fi
+          if ! printf '%s\n' "$BADGING" | grep -q "versionName='${VER_NAME}'"; then
+            echo "::error::APK versionName does not match ${VER_NAME}."
+            exit 1
+          fi
+          for FORBIDDEN in READ_SMS RECEIVE_SMS QUERY_ALL_PACKAGES MANAGE_EXTERNAL_STORAGE USE_FULL_SCREEN_INTENT FOREGROUND_SERVICE_SPECIAL_USE; do
+            if printf '%s\n' "$BADGING" | grep -q "$FORBIDDEN"; then
+              echo "::error::Disallowed permission found in APK manifest: ${FORBIDDEN}"
+              exit 1
+            fi
+          done
+          echo "[Manifest] Verified packageName=com.soundbox.india, versionCode=${VER_CODE}, versionName=${VER_NAME}, permissions OK."
 
-          (cd dist && sha256sum "${{ steps.meta.outputs.apk_name }}" > "${{ steps.meta.outputs.apk_name }}.sha256")
+          (cd dist && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256" && sha256sum -c "${APK_NAME}.sha256")
           APK_SHA256=$(awk '{print tolower($1); exit}' "$SHA_TARGET")
-          APK_URL="https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/${{ steps.meta.outputs.apk_name }}"
-          MANIFEST_TARGET="dist/update.json"
-          python3 - "$MANIFEST_TARGET" "${{ steps.meta.outputs.version_name }}" "${{ steps.meta.outputs.version_code }}" "$APK_URL" "$APK_SHA256" << 'PY'
-import json, sys
-out_path, ver_name, ver_code, apk_url, sha256 = sys.argv[1:6]
-manifest = {
-    "versionName": ver_name,
-    "versionCode": int(ver_code),
-    "apkUrl": apk_url,
-    "sha256": sha256,
-    "releaseNotes": "Instant UPI payment voice alerts, Payment Received pop-up, local encrypted backups, and verified GitHub updates.",
-    "mandatory": False,
-}
-with open(out_path, "w", encoding="utf-8") as fh:
-    json.dump(manifest, fh, indent=2)
-    fh.write("\n")
-PY
-          echo "Prepared APK (${SIGNING_MODE} mode): ${APK_SOURCE} -> ${APK_TARGET}"
-          ls -lh "$APK_TARGET" "$SHA_TARGET" "$MANIFEST_TARGET"
+          APK_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${APK_NAME}"
+
+          python3 -c '
+          import json, sys
+          out_path, ver_name, ver_code, apk_url, sha256 = sys.argv[1:6]
+          manifest = {
+              "versionName": ver_name,
+              "versionCode": int(ver_code),
+              "apkUrl": apk_url,
+              "sha256": sha256,
+              "releaseNotes": "Instant UPI payment voice alerts, Payment Received pop-up, local encrypted backups, and verified GitHub updates.",
+              "mandatory": False,
+          }
+          with open(out_path, "w", encoding="utf-8") as fh:
+              json.dump(manifest, fh, indent=2)
+              fh.write("\n")
+          loaded = json.load(open(out_path, encoding="utf-8"))
+          assert loaded["versionName"] == ver_name
+          assert loaded["versionCode"] == int(ver_code)
+          assert loaded["apkUrl"].startswith("https://")
+          assert len(loaded["sha256"]) == 64
+          ' "$MANIFEST_TARGET" "$VER_NAME" "$VER_CODE" "$APK_URL" "$APK_SHA256"
+
+          echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
           echo "apk_path=${APK_TARGET}" >> "$GITHUB_OUTPUT"
           echo "sha_path=${SHA_TARGET}" >> "$GITHUB_OUTPUT"
           echo "manifest_path=${MANIFEST_TARGET}" >> "$GITHUB_OUTPUT"
 
-      - name: Upload APK workflow artifact
-        uses: actions/upload-artifact@v7
+          {
+            echo "### Release Build & Security Verification"
+            echo "- Signing mode: \`${SIGNING_MODE}\`"
+            echo "- Certificate SHA-256: \`${CERT_SHA256}\`"
+            echo "- APK: \`${APK_NAME}\` (${APK_BYTES} bytes)"
+            echo "- APK SHA-256: \`${APK_SHA256}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload verified build artifact
+        uses: actions/upload-artifact@v4
         with:
           name: SoundBoxIndia-${{ steps.meta.outputs.tag }}
           path: |
@@ -313,56 +431,7 @@ PY
             ${{ steps.apk.outputs.sha_path }}
             ${{ steps.apk.outputs.manifest_path }}
           retention-days: 30
-
-      - name: Publish GitHub Release
-        if: >-
-          github.ref == 'refs/heads/main' ||
-          startsWith(github.ref, 'refs/tags/v') ||
-          github.event_name == 'release' ||
-          (github.event_name == 'workflow_dispatch' && inputs.publish_release)
-        uses: softprops/action-gh-release@v3
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          name: Sound Box India ${{ steps.meta.outputs.tag }}
-          draft: false
-          prerelease: false
-          make_latest: "true"
-          overwrite_files: true
-          fail_on_unmatched_files: true
-          generate_release_notes: false
-          body: |
-            <p align="center">
-              <img src="https://raw.githubusercontent.com/${{ github.repository }}/main/assets/app_icon.png" alt="Sound Box India App Icon" width="110" />
-            </p>
-
-            ### Sound Box India ${{ steps.meta.outputs.tag }}
-            versionCode: ${{ steps.meta.outputs.version_code }}
-
-            - Instant UPI payment voice announcements in Hindi, English & Hinglish with 300% Loud Mode
-            - Payment Received pop-up alert with animated badge and customizable auto-dismiss
-            - Customizable voice announcement order and custom shop greeting / thank-you phrase
-            - Universal NPCI-compliant UPI QR generator and printable high-resolution shop standee
-            - 100% offline local storage in `Documents/SoundBoxIndia/` with Android Keystore AES-256-GCM encryption
-            - Optional native phone screen lock (Fingerprint, Face Unlock, or Device PIN)
-            - Clean Settings screen, notification-based Bank SMS backup (zero SMS permissions), and verified GitHub auto-updates (`update.json` + SHA-256)
-
-            <p align="center">
-              <img src="https://raw.githubusercontent.com/${{ github.repository }}/main/assets/screenshots/home_dashboard.png" alt="Home Dashboard" width="140" />
-              <img src="https://raw.githubusercontent.com/${{ github.repository }}/main/assets/screen_popup.png" alt="Payment Pop-Up" width="140" />
-              <img src="https://raw.githubusercontent.com/${{ github.repository }}/main/assets/screenshots/alert_settings.png" alt="Alert Settings" width="140" />
-              <img src="https://raw.githubusercontent.com/${{ github.repository }}/main/assets/screenshots/upi_qr_standee.png" alt="UPI QR Standee" width="140" />
-              <img src="https://raw.githubusercontent.com/${{ github.repository }}/main/assets/screenshots/privacy_security.png" alt="Privacy and Security" width="140" />
-            </p>
-
-            **Download:** Tap **`${{ steps.meta.outputs.apk_name }}`** below or update inside **Settings -> About Sound Box India -> Check for Updates** (`update.json` + SHA-256 verified).
-            **Note:** If upgrading from an older test/debug build with a different signing certificate shows "App not installed", uninstall the older version once before installing this release.
-          files: |
-            ${{ steps.apk.outputs.apk_path }}
-            ${{ steps.apk.outputs.sha_path }}
-            ${{ steps.apk.outputs.manifest_path }}
+          if-no-files-found: error
 
       - name: Clean up temporary signing files
         if: always()
@@ -373,3 +442,96 @@ PY
           if [ "${{ steps.signing.outputs.created_fallback_keystore }}" = "true" ]; then
             rm -f debug.keystore
           fi
+
+  publish_release:
+    name: Publish Signed GitHub Release
+    needs: [test, build_release]
+    if: >-
+      (startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release)) &&
+      needs.build_release.outputs.signing_mode == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download verified release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: SoundBoxIndia-${{ needs.build_release.outputs.tag }}
+          path: dist
+
+      - name: Verify artifact integrity & guard against duplicate release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.build_release.outputs.tag }}
+          APK_NAME: ${{ needs.build_release.outputs.apk_name }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c "${APK_NAME}.sha256")
+          STATUS=$(curl -s -o /tmp/release_check.json -w "%{http_code}" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/tags/${TAG}")
+          if [ "$STATUS" = "200" ]; then
+            EXISTING=$(python3 -c '
+          import json
+          data = json.load(open("/tmp/release_check.json", encoding="utf-8"))
+          names = [a.get("name", "") for a in data.get("assets", [])]
+          print(",".join(names))
+          ')
+            rm -f /tmp/release_check.json
+            if [ -n "$EXISTING" ]; then
+              echo "::error::Release ${TAG} already exists with published assets (${EXISTING}). Refusing to overwrite existing release assets; bump versionCode/versionName and create a new tag."
+              exit 1
+            fi
+          fi
+          rm -f /tmp/release_check.json
+
+      - name: Create GitHub Release with APK, SHA-256 & update.json
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ needs.build_release.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Sound Box India ${{ needs.build_release.outputs.tag }}
+          draft: false
+          prerelease: false
+          make_latest: "true"
+          overwrite_files: false
+          fail_on_unmatched_files: true
+          generate_release_notes: false
+          body: |
+            <p align="center">
+              <img src="https://raw.githubusercontent.com/${{ github.repository }}/main/assets/app_icon.png" alt="Sound Box India App Icon" width="110" />
+            </p>
+
+            ### Sound Box India ${{ needs.build_release.outputs.tag }}
+            versionCode: ${{ needs.build_release.outputs.version_code }}
+
+            - Instant UPI payment voice announcements in Hindi, English & Hinglish with 300% Loud Mode
+            - Payment Received pop-up alert with animated badge and customizable auto-dismiss
+            - Universal NPCI-compliant UPI QR generator and printable high-resolution shop standee
+            - 100% offline local storage in `Documents/SoundBoxIndia/` with Android Keystore AES-256-GCM encryption
+            - Optional native phone screen lock (Fingerprint, Face Unlock, or Device PIN)
+            - Verified GitHub auto-updates (`update.json` + SHA-256 + signing certificate verification)
+
+            **Signing Certificate SHA-256:** `${{ needs.build_release.outputs.cert_sha256 }}`
+            **APK SHA-256:** `${{ needs.build_release.outputs.apk_sha256 }}`
+          files: |
+            dist/${{ needs.build_release.outputs.apk_name }}
+            dist/${{ needs.build_release.outputs.apk_name }}.sha256
+            dist/update.json
+
+      - name: Log release publish summary
+        run: |
+          echo "=== Release Published ==="
+          echo "Tag     : ${{ needs.build_release.outputs.tag }}"
+          echo "APK     : ${{ needs.build_release.outputs.apk_name }}"
+          echo "Assets  : ${{ needs.build_release.outputs.apk_name }}, ${{ needs.build_release.outputs.apk_name }}.sha256, update.json"
+          {
+            echo "### GitHub Release Published"
+            echo "- Tag: \`${{ needs.build_release.outputs.tag }}\`"
+            echo "- Assets: \`${{ needs.build_release.outputs.apk_name }}\`, \`${{ needs.build_release.outputs.apk_name }}.sha256\`, \`update.json\`"
+          } >> "$GITHUB_STEP_SUMMARY"
