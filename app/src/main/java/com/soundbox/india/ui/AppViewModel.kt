@@ -10,14 +10,18 @@ import com.soundbox.india.core.common.AppLog
 import com.soundbox.india.core.model.AmountFormat
 import com.soundbox.india.core.model.AnnouncementBlock
 import com.soundbox.india.core.model.AnnouncementPreset
+import com.soundbox.india.core.model.AppLockTimeout
 import com.soundbox.india.core.model.AppSettings
 import com.soundbox.india.core.model.CustomUpiApp
 import com.soundbox.india.core.model.Language
 import com.soundbox.india.core.model.PaymentPopupEvent
 import com.soundbox.india.core.model.PopupAutoDismiss
 import com.soundbox.india.core.model.StaffMember
+import com.soundbox.india.core.model.ThemeMode
 import com.soundbox.india.core.model.Transaction
+import com.soundbox.india.core.model.UiLanguage
 import com.soundbox.india.core.model.VoiceGender
+import com.soundbox.india.data.EncryptedBackupSummary
 import com.soundbox.india.data.LocalStorageManager
 import com.soundbox.india.data.SavedLocalFile
 import com.soundbox.india.data.db.SoundboxDatabase
@@ -153,6 +157,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun restoreEncryptedBackup(
+        file: SavedLocalFile,
+        onComplete: (Result<Pair<EncryptedBackupSummary, Int>>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                LocalStorageManager.readEncryptedBackupTransactions(getApplication(), file)
+                    .map { (summary, items) ->
+                        val imported = container.transactions.importBackup(items)
+                        summary to imported
+                    }
+            }
+            refreshStorageSize()
+            onComplete(result)
+        }
+    }
+
     fun deleteSavedFile(file: SavedLocalFile, onComplete: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             val deleted = withContext(Dispatchers.IO) {
@@ -211,9 +232,52 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         container.settings.setUpiId(value.trim())
     }
 
+    fun deleteUpiProfile(onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            container.settings.setUpiId("")
+            container.settings.purgeLegacyQrData()
+            val deletedOk = withContext(Dispatchers.IO) {
+                runCatching {
+                    LocalStorageManager.deleteLocalQrFiles(getApplication())
+                    true
+                }.getOrDefault(false)
+            }
+            refreshSavedFiles()
+            onComplete(deletedOk)
+        }
+    }
+
+    fun saveShopInformation(shopName: String, shopLocation: String) = viewModelScope.launch {
+        val cleanName = shopName.trim().take(60)
+        val cleanLoc = shopLocation.trim().take(60)
+        container.settings.setShopName(cleanName)
+        container.settings.setProfileName(cleanName)
+        container.settings.setShopLocation(cleanLoc)
+    }
+
+    fun markNotificationPermissionAsked() = viewModelScope.launch {
+        container.settings.setNotificationPermissionAskedOnce(true)
+    }
+
+    fun markSmsPermissionAsked() = viewModelScope.launch {
+        container.settings.setSmsPermissionAskedOnce(true)
+    }
+
     fun setLanguage(value: Language) = viewModelScope.launch {
         container.settings.setLanguage(value)
         refreshTtsVoices()
+    }
+
+    fun setUiLanguage(value: UiLanguage) = viewModelScope.launch {
+        container.settings.setUiLanguage(value)
+    }
+
+    fun setTheme(value: ThemeMode) = viewModelScope.launch {
+        container.settings.setTheme(value)
+    }
+
+    fun setUse24HourTime(value: Boolean) = viewModelScope.launch {
+        container.settings.setUse24HourTime(value)
     }
 
     fun setMuted(value: Boolean) = viewModelScope.launch {
@@ -231,6 +295,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (MonitorController.canListen(context) && container.settings.current().alertsEnabled) {
             MonitorController.start(context)
         }
+    }
+
+    fun setPauseOnCall(value: Boolean) = viewModelScope.launch {
+        container.settings.setPauseOnCall(value)
     }
 
     fun setEndingNote(value: String) = viewModelScope.launch {
@@ -303,6 +371,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAppLockEnabled(value: Boolean) = viewModelScope.launch {
         container.settings.setAppLockEnabled(value)
+    }
+
+    fun setAppLockTimeout(value: AppLockTimeout) = viewModelScope.launch {
+        container.settings.setAppLockTimeout(value)
     }
 
     fun setFullScreenPopupEnabled(value: Boolean) = viewModelScope.launch {
@@ -400,10 +472,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         container.settings.setAppEnabled(packageName, enabled)
     }
 
-    fun completeOnboarding(name: String, language: Language) = viewModelScope.launch {
-        container.settings.setProfileName(name)
-        container.settings.setShopName(name)
-        container.settings.setLanguage(language)
+    fun completeWelcome() = viewModelScope.launch {
         container.settings.setOnboardingComplete(true)
         container.settings.setAlertsEnabled(true)
         if (MonitorController.canListen(getApplication())) {

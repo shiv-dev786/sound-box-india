@@ -137,13 +137,15 @@ class AnnouncementQueue(
         if (!announcement.isTest && !current.merchantEnabled) return
         if (isStale(announcement)) return
 
-        var attempts = 0
-        while (isInCall() && attempts < MAX_CALL_WAIT_ATTEMPTS) {
-            delay(CALL_WAIT_MS)
-            attempts++
+        if (current.pauseOnCall) {
+            var attempts = 0
+            while (isInCall() && attempts < MAX_CALL_WAIT_ATTEMPTS) {
+                delay(CALL_WAIT_MS)
+                attempts++
+            }
+            if (isStale(announcement)) return
+            if (isInCall()) return
         }
-        if (isStale(announcement)) return
-        if (isInCall()) return
 
         val text = announcement.precomposed ?: AnnouncementComposer.compose(
             announcement.amount ?: BigDecimal.ZERO,

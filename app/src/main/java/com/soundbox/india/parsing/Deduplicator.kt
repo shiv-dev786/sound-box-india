@@ -5,12 +5,14 @@ import com.soundbox.india.core.model.TransactionSource
 class Deduplicator(
     private val windowMs: Long = 120_000L,
     private val crossSourceWindowMs: Long = 90_000L,
-    private val referenceWindowMs: Long = 300_000L
+    private val referenceWindowMs: Long = 300_000L,
+    private val echoWindowMs: Long = 15_000L
 ) {
 
     private val seen = LinkedHashMap<String, Long>()
     private val seenReferences = LinkedHashMap<String, Long>()
     private val seenBySourceAmount = LinkedHashMap<String, Long>()
+    private val seenNotificationEchoes = LinkedHashMap<String, Long>()
 
     @Synchronized
     fun accept(key: String, now: Long): Boolean {
@@ -19,6 +21,20 @@ class Deduplicator(
         if (last != null && now - last < windowMs) return false
         seen.remove(key)
         seen[key] = now
+        return true
+    }
+
+    /**
+     * Suppresses immediate OS re-post echoes of the exact same notification text within [echoWindowMs]
+     * without blocking two genuinely distinct customers who happen to pay the exact same amount.
+     */
+    @Synchronized
+    fun acceptNotificationEcho(echoKey: String, now: Long): Boolean {
+        prune(seenNotificationEchoes, now, echoWindowMs)
+        val last = seenNotificationEchoes[echoKey]
+        if (last != null && now - last < echoWindowMs) return false
+        seenNotificationEchoes.remove(echoKey)
+        seenNotificationEchoes[echoKey] = now
         return true
     }
 
@@ -74,6 +90,7 @@ class Deduplicator(
         seen.clear()
         seenReferences.clear()
         seenBySourceAmount.clear()
+        seenNotificationEchoes.clear()
     }
 
     private fun prune(map: LinkedHashMap<String, Long>, now: Long, maxAgeMs: Long) {

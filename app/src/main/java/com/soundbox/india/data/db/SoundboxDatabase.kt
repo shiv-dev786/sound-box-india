@@ -5,10 +5,12 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [TransactionEntity::class, StaffEntity::class, CustomAppEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(SecretTextConverter::class)
@@ -26,12 +28,22 @@ abstract class SoundboxDatabase : RoomDatabase() {
          */
         const val DB_NAME = "soundbox_room.db"
 
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN reference_id TEXT")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN payment_type TEXT NOT NULL DEFAULT 'RECEIVED'")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN validation_status TEXT NOT NULL DEFAULT 'PARSED'")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN announcement_status TEXT NOT NULL DEFAULT 'SPOKEN'")
+            }
+        }
+
         fun open(context: Context): SoundboxDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 SoundboxDatabase::class.java,
                 DB_NAME
             )
+                .addMigrations(MIGRATION_1_2)
                 .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                 .build()
 

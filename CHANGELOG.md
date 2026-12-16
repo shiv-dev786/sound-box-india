@@ -1,7 +1,19 @@
 # Changelog
 
-All releases keep `versionName = 1.0`. Distinguish them by `versionCode` and the Git tag
-`v1.0-<versionCode>`.
+All releases keep `versionName = 1.0.0`. Distinguish them by `versionCode` and the Git tag.
+
+## v1.0.0 (versionCode 6)
+
+- Redesigned Indian Fintech UI across 10 core screens with adaptive Light, Dark, and System
+  themes plus bilingual English / हिंदी UI switching.
+- Dedicated My QR Code counter standee screen with NPCI VPA validation, one-tap copy, and
+  high-resolution printable PNG export.
+- Multi-period PDF & CSV reports (Today, Yesterday, Week, Month, Custom Date Range) with live
+  report preview, hourly trend chart, and app breakdown.
+- Categorized Settings Hub: Payment Alerts, Voice Settings (Male/Female preference, 13 Indian
+  languages, reorderable announcement blocks), Audio Settings (Safe Loud Mode, call pause),
+  Privacy & Security, Backup & Restore (duplicate-safe encrypted restore), App Preferences, and About.
+- Room database v2 (`MIGRATION_1_2`) with transaction source tracking and duplicate-safe restore.
 
 ## v1.0-3 (versionCode 3)
 

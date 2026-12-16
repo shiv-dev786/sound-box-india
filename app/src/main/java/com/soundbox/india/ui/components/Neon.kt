@@ -3,13 +3,16 @@ package com.soundbox.india.ui.components
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -39,32 +42,25 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.soundbox.india.ui.theme.CardBorder
-import com.soundbox.india.ui.theme.CardWhite
-import com.soundbox.india.ui.theme.DangerRed
-import com.soundbox.india.ui.theme.EmeraldGreen
-import com.soundbox.india.ui.theme.NavyDeep
-import com.soundbox.india.ui.theme.OffWhiteBg
 import com.soundbox.india.ui.theme.RoyalBlue
-import com.soundbox.india.ui.theme.SaffronOrange
-import com.soundbox.india.ui.theme.SlatePrimary
-import com.soundbox.india.ui.theme.SlateSecondary
-import com.soundbox.india.ui.theme.SurfaceMuted
+import com.soundbox.india.ui.theme.SoundboxTheme
 import com.soundbox.india.ui.theme.TricolorGreen
 import com.soundbox.india.ui.theme.TricolorSaffron
 import com.soundbox.india.ui.theme.TricolorWhite
 
-/** Clean off-white fintech canvas (#F4F7FB). */
+/** Adaptive fintech canvas supporting Light & Dark themes. */
 @Composable
 fun NeonBackground(
     modifier: Modifier = Modifier,
@@ -73,12 +69,12 @@ fun NeonBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(OffWhiteBg),
+            .background(SoundboxTheme.colors.background),
         content = content
     )
 }
 
-/** Crisp white rounded fintech card (16dp radius, subtle 2dp shadow, #E2E8F0 border). */
+/** Crisp rounded fintech card (16dp radius, adaptive Light/Dark surface & border). */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
@@ -86,15 +82,38 @@ fun GlassCard(
     shape: Shape = RoundedCornerShape(16.dp),
     onClick: (() -> Unit)? = null,
     contentPadding: Dp = 16.dp,
-    containerColor: Color = CardWhite,
-    borderColor: Color = CardBorder,
+    containerColor: Color = SoundboxTheme.colors.card,
+    borderColor: Color = SoundboxTheme.colors.cardBorder,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val elevation = if (SoundboxTheme.colors.isDark) 0.dp else 2.dp
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (onClick != null && pressed) 0.985f else 1f,
+        animationSpec = spring(stiffness = 500f),
+        label = "card_press_scale"
+    )
     Surface(
-        modifier = modifier.let { if (onClick != null) it.clickable(onClick = onClick) else it },
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .let {
+                if (onClick != null) {
+                    it.clickable(
+                        interactionSource = interactionSource,
+                        indication = androidx.compose.material3.ripple(),
+                        onClick = onClick
+                    )
+                } else {
+                    it
+                }
+            },
         shape = shape,
         color = containerColor,
-        shadowElevation = 2.dp,
+        shadowElevation = elevation,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Column(
@@ -106,7 +125,7 @@ fun GlassCard(
     }
 }
 
-/** Primary Deep Navy (#0B1E40) action button. */
+/** Primary action button adapting cleanly to Light & Dark modes. */
 @Composable
 fun NeonButton(
     text: String,
@@ -114,17 +133,33 @@ fun NeonButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    containerColor: Color = NavyDeep
+    containerColor: Color = SoundboxTheme.colors.primaryAction
 ) {
     val shape = RoundedCornerShape(12.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (enabled && pressed) 0.97f else 1f,
+        animationSpec = spring(stiffness = 550f),
+        label = "button_press_scale"
+    )
     Surface(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .alpha(if (enabled) 1f else 0.45f)
             .clip(shape)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick
+            ),
         shape = shape,
         color = containerColor,
-        shadowElevation = if (enabled) 2.dp else 0.dp
+        shadowElevation = if (enabled && !SoundboxTheme.colors.isDark) 2.dp else 0.dp
     ) {
         Row(
             modifier = Modifier
@@ -147,7 +182,7 @@ fun NeonButton(
     }
 }
 
-/** Vibrant Saffron Orange (#F37021) primary button for Test Sound actions. */
+/** Vibrant Saffron Orange primary button for Test Sound actions. */
 @Composable
 fun SaffronButton(
     text: String,
@@ -162,7 +197,7 @@ fun SaffronButton(
         modifier = modifier,
         enabled = enabled,
         icon = icon,
-        containerColor = SaffronOrange
+        containerColor = SoundboxTheme.colors.saffron
     )
 }
 
@@ -174,17 +209,37 @@ fun NeonOutlineButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    tint: Color = NavyDeep
+    tint: Color = SoundboxTheme.colors.headerIconTint
 ) {
+    val palette = SoundboxTheme.colors
     val shape = RoundedCornerShape(12.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (enabled && pressed) 0.975f else 1f,
+        animationSpec = spring(stiffness = 550f),
+        label = "outline_press_scale"
+    )
     Surface(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .alpha(if (enabled) 1f else 0.45f)
             .clip(shape)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick
+            ),
         shape = shape,
-        color = CardWhite,
-        border = BorderStroke(1.dp, if (tint == NavyDeep) CardBorder else tint.copy(alpha = 0.4f))
+        color = palette.card,
+        border = BorderStroke(
+            1.dp,
+            if (tint == palette.headerIconTint) palette.cardBorder else tint.copy(alpha = 0.45f)
+        )
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -231,7 +286,7 @@ fun NeonIconBadge(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(12.dp))
-            .background(tint.copy(alpha = 0.11f)),
+            .background(tint.copy(alpha = if (SoundboxTheme.colors.isDark) 0.18f else 0.11f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(size * 0.52f))
@@ -243,8 +298,8 @@ fun NeonIconBadge(
 fun StatusDot(
     active: Boolean,
     modifier: Modifier = Modifier,
-    activeColor: Color = EmeraldGreen,
-    inactiveColor: Color = DangerRed
+    activeColor: Color = SoundboxTheme.colors.emeraldBright,
+    inactiveColor: Color = SoundboxTheme.colors.danger
 ) {
     val transition = rememberInfiniteTransition(label = "dot")
     val pulse by transition.animateFloat(
@@ -272,7 +327,7 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
         text = text.uppercase(),
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
-        color = SlateSecondary,
+        color = SoundboxTheme.colors.textSecondary,
         modifier = modifier
     )
 }
@@ -282,8 +337,10 @@ fun NeonSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     enabled: Boolean = true,
-    activeColor: Color = EmeraldGreen
+    activeColor: Color = SoundboxTheme.colors.emeraldBright
 ) {
+    val palette = SoundboxTheme.colors
+    val uncheckedColor = if (palette.isDark) Color(0xFF334155) else Color(0xFFCBD5E1)
     Switch(
         checked = checked,
         onCheckedChange = onCheckedChange,
@@ -293,8 +350,8 @@ fun NeonSwitch(
             checkedTrackColor = activeColor,
             checkedBorderColor = activeColor,
             uncheckedThumbColor = Color.White,
-            uncheckedTrackColor = Color(0xFFCBD5E1),
-            uncheckedBorderColor = Color(0xFFCBD5E1)
+            uncheckedTrackColor = uncheckedColor,
+            uncheckedBorderColor = uncheckedColor
         )
     )
 }
@@ -307,9 +364,10 @@ fun NeonSlider(
     range: ClosedFloatingPointRange<Float>,
     modifier: Modifier = Modifier,
     steps: Int = 0,
-    activeColor: Color = SaffronOrange,
+    activeColor: Color = SoundboxTheme.colors.saffron,
     onValueChangeFinished: (() -> Unit)? = null
 ) {
+    val palette = SoundboxTheme.colors
     Slider(
         value = value,
         onValueChange = onValueChange,
@@ -320,9 +378,9 @@ fun NeonSlider(
         colors = SliderDefaults.colors(
             thumbColor = activeColor,
             activeTrackColor = activeColor,
-            inactiveTrackColor = CardBorder,
+            inactiveTrackColor = palette.cardBorder,
             activeTickColor = Color.White,
-            inactiveTickColor = SlateSecondary
+            inactiveTickColor = palette.textSecondary
         )
     )
 }
@@ -334,6 +392,7 @@ fun NeonHeader(
     onBack: (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null
 ) {
+    val palette = SoundboxTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -345,7 +404,7 @@ fun NeonHeader(
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back",
-                    tint = NavyDeep
+                    tint = palette.headerIconTint
                 )
             }
         }
@@ -354,13 +413,13 @@ fun NeonHeader(
                 text = title,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = SlatePrimary
+                color = palette.textPrimary
             )
             if (subtitle != null) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = SlateSecondary
+                    color = palette.textSecondary
                 )
             }
         }
@@ -373,13 +432,14 @@ fun StatTile(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
-    accent: Color = NavyDeep
+    accent: Color = SoundboxTheme.colors.textPrimary
 ) {
+    val palette = SoundboxTheme.colors
     Column(modifier = modifier) {
         Text(
             text = label.uppercase(),
             style = MaterialTheme.typography.labelSmall,
-            color = SlateSecondary
+            color = palette.textSecondary
         )
         Spacer(Modifier.height(4.dp))
         Text(
@@ -396,14 +456,15 @@ fun NeonProgress(
     progress: Float,
     modifier: Modifier = Modifier
 ) {
+    val palette = SoundboxTheme.colors
     LinearProgressIndicator(
         progress = { progress.coerceIn(0f, 1f) },
         modifier = modifier
             .fillMaxWidth()
             .height(8.dp)
             .clip(RoundedCornerShape(4.dp)),
-        color = SaffronOrange,
-        trackColor = SurfaceMuted
+        color = palette.saffron,
+        trackColor = palette.surfaceMuted
     )
 }
 
@@ -415,6 +476,7 @@ fun SettingRow(
     onClick: (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null
 ) {
+    val palette = SoundboxTheme.colors
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -427,13 +489,13 @@ fun SettingRow(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
-                color = SlatePrimary
+                color = palette.textPrimary
             )
             if (subtitle != null) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = SlateSecondary
+                    color = palette.textSecondary
                 )
             }
         }

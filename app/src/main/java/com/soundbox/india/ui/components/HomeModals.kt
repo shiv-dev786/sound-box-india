@@ -65,27 +65,28 @@ fun EditShopProfileDialog(
     onDismiss: () -> Unit,
     onSave: (shopName: String, location: String) -> Unit
 ) {
+    val palette = com.soundbox.india.ui.theme.SoundboxTheme.colors
     var shopName by remember { mutableStateOf(initialShopName) }
     var location by remember { mutableStateOf(initialLocation) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CardWhite,
+        containerColor = palette.card,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                NeonIconBadge(Icons.Filled.Storefront, tint = NavyDeep, size = 36.dp)
+                NeonIconBadge(Icons.Filled.Storefront, tint = palette.headerIconTint, size = 36.dp)
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text(
                         text = "Shop Details",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = SlatePrimary
+                        color = palette.textPrimary
                     )
                     Text(
                         text = "Stored only on this device",
                         style = MaterialTheme.typography.bodySmall,
-                        color = SlateSecondary
+                        color = palette.textSecondary
                     )
                 }
             }
@@ -105,8 +106,8 @@ fun EditShopProfileDialog(
                 OutlinedTextField(
                     value = location,
                     onValueChange = { location = it.take(60) },
-                    label = { Text("Shop Location / Subtitle (Optional)") },
-                    placeholder = { Text("e.g., Main Market, City") },
+                    label = { Text("Shop Location / City (Optional)") },
+                    placeholder = { Text("e.g., New Delhi") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -123,12 +124,12 @@ fun EditShopProfileDialog(
                 enabled = shopName.isNotBlank(),
                 modifier = Modifier.testTag("save_shop_profile_button")
             ) {
-                Text("Save", color = NavyDeep, fontWeight = FontWeight.Bold)
+                Text("Save", color = palette.emerald, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = SlateSecondary)
+                Text("Cancel", color = palette.textSecondary)
             }
         }
     )

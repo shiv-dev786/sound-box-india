@@ -24,7 +24,11 @@ data class TransactionEntity(
     @ColumnInfo(name = "payer_name") val payerName: SecretText,
     @ColumnInfo(name = "upi_app") val upiApp: String,
     @ColumnInfo(name = "timestamp") val timestamp: Long,
-    @ColumnInfo(name = "source") val source: String
+    @ColumnInfo(name = "source") val source: String,
+    @ColumnInfo(name = "reference_id") val referenceId: String? = null,
+    @ColumnInfo(name = "payment_type", defaultValue = "RECEIVED") val paymentType: String = "RECEIVED",
+    @ColumnInfo(name = "validation_status", defaultValue = "PARSED") val validationStatus: String = "PARSED",
+    @ColumnInfo(name = "announcement_status", defaultValue = "SPOKEN") val announcementStatus: String = "SPOKEN"
 )
 
 @Entity(tableName = "staff")

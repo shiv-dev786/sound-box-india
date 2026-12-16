@@ -1,9 +1,15 @@
 package com.soundbox.india.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -25,6 +31,14 @@ val BodyFontFamily = FontFamily(
     Font(R.font.inter, FontWeight.Medium),
     Font(R.font.inter, FontWeight.SemiBold),
     Font(R.font.inter, FontWeight.Bold)
+)
+
+val DevanagariFontFamily = FontFamily(
+    Font(R.font.noto_sans_devanagari, FontWeight.Normal),
+    Font(R.font.noto_sans_devanagari, FontWeight.Medium),
+    Font(R.font.noto_sans_devanagari, FontWeight.SemiBold),
+    Font(R.font.noto_sans_devanagari, FontWeight.Bold),
+    Font(R.font.noto_sans_devanagari, FontWeight.ExtraBold)
 )
 
 val SoundboxTypography = Typography(
@@ -105,6 +119,97 @@ val SoundboxTypography = Typography(
     )
 )
 
+@Immutable
+data class SoundboxPalette(
+    val isDark: Boolean,
+    val background: Color,
+    val card: Color,
+    val cardBorder: Color,
+    val surfaceMuted: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val navyHeader: Color,
+    val navyHeaderAlt: Color,
+    val emerald: Color,
+    val emeraldBright: Color,
+    val emeraldSoft: Color,
+    val emeraldBorder: Color,
+    val saffron: Color,
+    val saffronSoft: Color,
+    val saffronBorder: Color,
+    val danger: Color,
+    val dangerSoft: Color,
+    val dangerBorder: Color,
+    val infoBg: Color,
+    val infoBorder: Color,
+    val infoText: Color,
+    val primaryAction: Color,
+    val headerIconTint: Color
+)
+
+private val LightPalette = SoundboxPalette(
+    isDark = false,
+    background = OffWhiteBg,
+    card = CardWhite,
+    cardBorder = CardBorder,
+    surfaceMuted = SurfaceMuted,
+    textPrimary = SlatePrimary,
+    textSecondary = SlateSecondary,
+    navyHeader = NavyDeep,
+    navyHeaderAlt = NavyMid,
+    emerald = EmeraldGreen,
+    emeraldBright = EmeraldBright,
+    emeraldSoft = EmeraldSoft,
+    emeraldBorder = EmeraldBorder,
+    saffron = SaffronOrange,
+    saffronSoft = SaffronSoft,
+    saffronBorder = SaffronBorder,
+    danger = DangerRed,
+    dangerSoft = DangerSoft,
+    dangerBorder = DangerBorder,
+    infoBg = InfoBlueBg,
+    infoBorder = InfoBlueBorder,
+    infoText = InfoBlueText,
+    primaryAction = NavyDeep,
+    headerIconTint = NavyDeep
+)
+
+private val DarkPalette = SoundboxPalette(
+    isDark = true,
+    background = DarkBg,
+    card = DarkSurface,
+    cardBorder = DarkBorder,
+    surfaceMuted = DarkSurfaceElevated,
+    textPrimary = DarkTextPrimary,
+    textSecondary = DarkTextSecondary,
+    navyHeader = NavyDeep,
+    navyHeaderAlt = NavyMid,
+    emerald = Color(0xFF1CC480),
+    emeraldBright = Color(0xFF22C55E),
+    emeraldSoft = DarkEmeraldSoft,
+    emeraldBorder = DarkEmeraldBorder,
+    saffron = SaffronOrange,
+    saffronSoft = DarkSaffronSoft,
+    saffronBorder = DarkSaffronBorder,
+    danger = Color(0xFFF87171),
+    dangerSoft = DarkDangerSoft,
+    dangerBorder = DarkDangerBorder,
+    infoBg = DarkInfoBg,
+    infoBorder = DarkInfoBorder,
+    infoText = DarkInfoText,
+    primaryAction = RoyalBlue,
+    headerIconTint = DarkTextPrimary
+)
+
+val LocalSoundboxColors = staticCompositionLocalOf { LightPalette }
+
+object SoundboxTheme {
+    val colors: SoundboxPalette
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalSoundboxColors.current
+}
+
 private val FintechLightScheme = lightColorScheme(
     primary = NavyDeep,
     onPrimary = Color.White,
@@ -134,14 +239,53 @@ private val FintechLightScheme = lightColorScheme(
     inverseOnSurface = Color.White
 )
 
+private val FintechDarkScheme = darkColorScheme(
+    primary = Color(0xFF60A5FA),
+    onPrimary = DarkBg,
+    primaryContainer = DarkInfoBg,
+    onPrimaryContainer = DarkTextPrimary,
+    secondary = Color(0xFF1CC480),
+    onSecondary = DarkBg,
+    secondaryContainer = DarkEmeraldSoft,
+    onSecondaryContainer = Color(0xFF6EE7B7),
+    tertiary = SaffronOrange,
+    onTertiary = Color.White,
+    tertiaryContainer = DarkSaffronSoft,
+    onTertiaryContainer = Color(0xFFFDBA74),
+    background = DarkBg,
+    onBackground = DarkTextPrimary,
+    surface = DarkSurface,
+    onSurface = DarkTextPrimary,
+    surfaceVariant = DarkSurfaceElevated,
+    onSurfaceVariant = DarkTextSecondary,
+    outline = DarkBorder,
+    outlineVariant = DarkBorder,
+    error = Color(0xFFF87171),
+    onError = DarkBg,
+    errorContainer = DarkDangerSoft,
+    onErrorContainer = Color(0xFFFCA5A5),
+    inverseSurface = CardWhite,
+    inverseOnSurface = SlatePrimary
+)
+
 @Composable
 fun SoundboxTheme(
-    @Suppress("UNUSED_PARAMETER") themeMode: ThemeMode = ThemeMode.LIGHT,
+    themeMode: ThemeMode = ThemeMode.LIGHT,
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = FintechLightScheme,
-        typography = SoundboxTypography,
-        content = content
-    )
+    val dark = when (themeMode) {
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
+    val colorScheme = if (dark) FintechDarkScheme else FintechLightScheme
+    val palette = if (dark) DarkPalette else LightPalette
+
+    CompositionLocalProvider(LocalSoundboxColors provides palette) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = SoundboxTypography,
+            content = content
+        )
+    }
 }

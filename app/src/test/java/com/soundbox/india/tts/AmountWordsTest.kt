@@ -52,4 +52,20 @@ class AmountWordsTest {
             )
         )
     }
+
+    @Test
+    fun hindiAndEnglishCoverStandardIndianShopDenominations() {
+        assertEquals("दस", AmountWords.hindiNumber(10))
+        assertEquals("दस हज़ार", AmountWords.hindiNumber(10_000))
+        assertEquals("एक लाख", AmountWords.hindiNumber(100_000))
+
+        assertEquals("one", AmountWords.englishNumberWords(BigDecimal("1")))
+        assertEquals("ten", AmountWords.englishNumberWords(BigDecimal("10")))
+        assertEquals("one hundred", AmountWords.englishNumberWords(BigDecimal("100")))
+        assertEquals("five hundred", AmountWords.englishNumberWords(BigDecimal("500")))
+        assertEquals("one thousand", AmountWords.englishNumberWords(BigDecimal("1000")))
+        assertEquals("ten thousand", AmountWords.englishNumberWords(BigDecimal("10000")))
+        assertEquals("one hundred thousand", AmountWords.englishNumberWords(BigDecimal("100000")))
+        assertEquals("ten and twenty-five paise", AmountWords.englishNumberWords(BigDecimal("10.25")))
+    }
 }

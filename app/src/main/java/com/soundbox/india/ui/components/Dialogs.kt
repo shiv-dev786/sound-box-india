@@ -17,10 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.soundbox.india.ui.theme.CardWhite
-import com.soundbox.india.ui.theme.NavyDeep
-import com.soundbox.india.ui.theme.SlatePrimary
-import com.soundbox.india.ui.theme.SlateSecondary
+import com.soundbox.india.ui.theme.SoundboxTheme
 
 @Composable
 fun TextEditDialog(
@@ -32,14 +29,15 @@ fun TextEditDialog(
     allowEmpty: Boolean = false,
     maxLength: Int = 96
 ) {
+    val palette = SoundboxTheme.colors
     var value by remember { mutableStateOf(initial) }
     val valid = allowEmpty || value.isNotBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CardWhite,
-        titleContentColor = SlatePrimary,
-        textContentColor = SlateSecondary,
+        containerColor = palette.card,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
         title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
             Column {
@@ -62,11 +60,11 @@ fun TextEditDialog(
         },
         confirmButton = {
             TextButton(onClick = { onSave(value) }, enabled = valid) {
-                Text("Save", color = NavyDeep, fontWeight = FontWeight.SemiBold)
+                Text("Save", color = palette.primaryAction, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = SlateSecondary) }
+            TextButton(onClick = onDismiss) { Text("Cancel", color = palette.textSecondary) }
         }
     )
 }

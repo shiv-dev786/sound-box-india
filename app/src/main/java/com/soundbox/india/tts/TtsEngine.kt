@@ -90,7 +90,14 @@ class TtsEngine(context: Context) {
         if (audioManager == null) return@runCatching null
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(attrs)
-            .setOnAudioFocusChangeListener { }
+            .setOnAudioFocusChangeListener { change ->
+                if (change == AudioManager.AUDIOFOCUS_LOSS ||
+                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                ) {
+                    activeUtteranceId.set(null)
+                    runCatching { engine?.stop() }
+                }
+            }
             .build()
     }.onFailure { error ->
         AppLog.warn("tts", "AudioFocusRequest unavailable", error)
@@ -207,9 +214,8 @@ class TtsEngine(context: Context) {
         if (configured != null) return@withLock configured
 
         // Safely ensure announcements are audible even when the phone's hardware media volume is
-        // turned down or muted. In 300% Ultra-Loud Mode we raise STREAM_MUSIC to max and attach
-        // LoudnessEnhancer (+2500 mB). In standard mode we raise STREAM_MUSIC only if it is below
-        // the user's chosen volumePercent, then always restore the original hardware volume.
+        // turned down or muted. In Safe Loud Mode we raise STREAM_MUSIC to device max and attach
+        // a clamped LoudnessEnhancer (+1500 mB / +15 dB) within speaker distortion limits, then restore.
         var previousMusicVolume: Int? = null
         var loudnessEnhancer: LoudnessEnhancer? = null
         val audioSessionId: Int? = if (ultraLoudMode) {
@@ -364,7 +370,7 @@ class TtsEngine(context: Context) {
         for (id in candidates) {
             val enhancer = runCatching {
                 LoudnessEnhancer(id).apply {
-                    setTargetGain(ULTRA_LOUD_GAIN_MB)
+                    setTargetGain(SAFE_LOUD_GAIN_MB)
                     enabled = true
                 }
             }.onFailure { error ->
@@ -485,7 +491,7 @@ class TtsEngine(context: Context) {
     private companion object {
         const val INIT_TIMEOUT_MS = 10_000L
         const val UTTERANCE_TIMEOUT_MS = 20_000L
-        /** +2500 mB (+25 dB) LoudnessEnhancer target gain for up to 300% crisp shop-floor loudness. */
-        const val ULTRA_LOUD_GAIN_MB = 2500
+        /** +1500 mB (+15 dB) safe LoudnessEnhancer boost to improve clarity without speaker clipping. */
+        const val SAFE_LOUD_GAIN_MB = 1500
     }
 }

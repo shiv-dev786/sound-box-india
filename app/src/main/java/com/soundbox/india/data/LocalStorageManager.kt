@@ -166,6 +166,10 @@ object LocalStorageManager {
                         put("timestamp", tx.timestamp)
                         put("dateTime", Formatters.dateTime(tx.timestamp))
                         put("source", tx.source.name)
+                        if (!tx.referenceId.isNullOrBlank()) put("referenceId", tx.referenceId)
+                        put("paymentType", tx.paymentType.name)
+                        put("validationStatus", tx.validationStatus.name)
+                        put("announcementStatus", tx.announcementStatus.name)
                     }
                 )
             }
@@ -184,7 +188,17 @@ object LocalStorageManager {
     fun verifyEncryptedBackup(
         context: Context,
         file: SavedLocalFile
-    ): Result<EncryptedBackupSummary> = runCatching {
+    ): Result<EncryptedBackupSummary> =
+        readEncryptedBackupTransactions(context, file).map { (summary, _) -> summary }
+
+    /**
+     * Decrypts an `.enc` backup bundle and parses validated [Transaction] rows for safe local
+     * restore into Room (duplicate rows are safely ignored by `transactionId`).
+     */
+    fun readEncryptedBackupTransactions(
+        context: Context,
+        file: SavedLocalFile
+    ): Result<Pair<EncryptedBackupSummary, List<Transaction>>> = runCatching {
         val sealed = context.contentResolver.openInputStream(file.uri)?.use { readBoundedBytes(it) }
             ?: error("Unable to open encrypted backup")
         val plainBytes = SecretBox.decryptBytes(sealed)
@@ -195,13 +209,49 @@ object LocalStorageManager {
             val totalFormatted = runCatching {
                 Formatters.money(java.math.BigDecimal(totalRaw))
             }.getOrDefault("₹$totalRaw")
-            EncryptedBackupSummary(
+
+            val parsedTransactions = buildList {
+                val arr = json.optJSONArray("transactions") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val txId = obj.optString("transactionId", "").trim()
+                    val amt = obj.optString("amount", "").toBigDecimalOrNull() ?: continue
+                    if (txId.isBlank() || amt <= java.math.BigDecimal.ZERO) continue
+                    val ts = obj.optLong("timestamp", 0L).takeIf { it > 0L } ?: continue
+                    add(
+                        Transaction(
+                            id = 0L,
+                            transactionId = txId,
+                            amount = amt,
+                            payerName = obj.optString("payerName", "Customer"),
+                            upiApp = obj.optString("upiApp", "UPI"),
+                            timestamp = ts,
+                            source = runCatching {
+                                com.soundbox.india.core.model.TransactionSource.valueOf(obj.optString("source"))
+                            }.getOrDefault(com.soundbox.india.core.model.TransactionSource.NOTIFICATION),
+                            referenceId = obj.optString("referenceId", "").ifBlank { null },
+                            paymentType = runCatching {
+                                com.soundbox.india.core.model.PaymentType.valueOf(obj.optString("paymentType"))
+                            }.getOrDefault(com.soundbox.india.core.model.PaymentType.RECEIVED),
+                            validationStatus = runCatching {
+                                com.soundbox.india.core.model.ValidationStatus.valueOf(obj.optString("validationStatus"))
+                            }.getOrDefault(com.soundbox.india.core.model.ValidationStatus.PARSED),
+                            announcementStatus = runCatching {
+                                com.soundbox.india.core.model.AnnouncementStatus.valueOf(obj.optString("announcementStatus"))
+                            }.getOrDefault(com.soundbox.india.core.model.AnnouncementStatus.SPOKEN)
+                        )
+                    )
+                }
+            }
+
+            val summary = EncryptedBackupSummary(
                 fileName = file.name,
                 exportedAtReadable = json.optString("exportedAtReadable", Formatters.dateTime(file.modifiedMs)),
                 shopName = json.optString("shopName", ""),
-                transactionCount = count,
+                transactionCount = if (parsedTransactions.isNotEmpty()) parsedTransactions.size else count,
                 totalAmountText = totalFormatted
             )
+            summary to parsedTransactions
         } finally {
             plainBytes.fill(0)
         }
@@ -371,6 +421,102 @@ object LocalStorageManager {
     fun isEncryptedExport(fileName: String): Boolean =
         fileName.endsWith(".pdf.enc", ignoreCase = true) ||
             fileName.endsWith(".csv.enc", ignoreCase = true)
+
+    fun isRestoreBackupFile(fileName: String): Boolean =
+        fileName.endsWith(".enc", ignoreCase = true) && !isEncryptedExport(fileName)
+
+    fun isQrStandeeFileName(fileName: String): Boolean {
+        val clean = fileName.trim()
+        if (!clean.endsWith(".png", ignoreCase = true)) return false
+        return clean.startsWith("QR_", ignoreCase = true) ||
+            clean.startsWith("SoundBox_Shop_QR", ignoreCase = true) ||
+            clean.startsWith("SoundBox_UPI_QR", ignoreCase = true) ||
+            clean.startsWith("shop_upi_qr_", ignoreCase = true)
+    }
+
+    /**
+     * Deletes locally exported QR standee PNG files across `Documents/SoundBoxIndia/`,
+     * `Pictures/SoundBoxIndia/`, and transient share cache without touching payment backups,
+     * PDF/CSV reports, Room transactions, or unrelated merchant details.
+     */
+    fun deleteLocalQrFiles(context: Context): Int {
+        var deletedCount = 0
+
+        // 1. Documents/SoundBoxIndia/
+        val docQrFiles = listSavedFiles(context).filter { isQrStandeeFileName(it.name) }
+        docQrFiles.forEach { file ->
+            if (deleteFile(context, file)) deletedCount++
+        }
+
+        // 2. Pictures/SoundBoxIndia/
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            deletedCount += deletePicturesQrMediaStore(context)
+        } else {
+            val base = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir
+            val dir = File(base, FOLDER_NAME)
+            if (dir.exists()) {
+                dir.listFiles()?.filter { it.isFile && isQrStandeeFileName(it.name) }?.forEach { file ->
+                    if (runCatching { file.delete() }.getOrDefault(false)) deletedCount++
+                }
+            }
+        }
+
+        // 3. Transient cache previews/share PNGs
+        runCatching {
+            val shareDir = File(context.cacheDir, TRANSIENT_SHARE_DIR)
+            if (shareDir.exists()) {
+                shareDir.listFiles()?.filter { it.isFile && isQrStandeeFileName(it.name) }?.forEach { file ->
+                    if (runCatching { file.delete() }.getOrDefault(false)) deletedCount++
+                }
+            }
+        }
+
+        return deletedCount
+    }
+
+    private fun deletePicturesQrMediaStore(context: Context): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
+        var removed = 0
+        runCatching {
+            val resolver = context.contentResolver
+            val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val selection =
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+            val args = arrayOf(picturesRelativePath, "$picturesRelativePath/", "$picturesRelativePath/%")
+            val toDelete = mutableListOf<Uri>()
+            resolver.query(
+                collection,
+                arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.RELATIVE_PATH
+                ),
+                selection,
+                args,
+                null
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                val pathIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
+                while (cursor.moveToNext()) {
+                    if (!isPathWithinFolder(cursor.getString(pathIdx), picturesRelativePath)) continue
+                    val name = cursor.getString(nameIdx).orEmpty()
+                    if (!isQrStandeeFileName(name)) continue
+                    toDelete += ContentUris.withAppendedId(collection, cursor.getLong(idIdx))
+                }
+            }
+            toDelete.forEach { uri ->
+                if (runCatching { resolver.delete(uri, null, null) > 0 }.getOrDefault(false)) {
+                    removed++
+                }
+            }
+        }.onFailure { error ->
+            AppLog.warn("storage", "Could not clean up QR images from Pictures", error)
+        }
+        return removed
+    }
 
     fun formatFileSize(bytes: Long): String = when {
         bytes < 1024L -> "${bytes.coerceAtLeast(0L)} B"

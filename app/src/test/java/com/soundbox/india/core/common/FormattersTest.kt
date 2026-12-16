@@ -38,4 +38,13 @@ class FormattersTest {
         assertEquals(64, sha256("soundbox").length)
         assertTrue(sha256("a") != sha256("b"))
     }
+
+    @Test
+    fun timeRespects24HourAnd12HourFlag() {
+        val now = 1_700_000_000_000L
+        val formatted24 = Formatters.time(now, use24Hour = true)
+        val formatted12 = Formatters.time(now, use24Hour = false)
+        assertTrue(formatted24.matches(Regex("\\d{2}:\\d{2}")))
+        assertTrue(formatted12.contains("AM") || formatted12.contains("PM"))
+    }
 }

@@ -13,4 +13,41 @@
     <string name="disclaimer_en">This alert comes from your phone\'s notifications, not from your bank. It is not a bank-verified payment confirmation. Always confirm the credit in your bank or UPI app before handing over goods or services.</string>
     <string name="disclaimer_hi">यह सूचना आपके फ़ोन की नोटिफ़िकेशन से आती है, बैंक से नहीं। यह बैंक द्वारा सत्यापित भुगतान की पुष्टि नहीं है। सामान या सेवा देने से पहले अपने बैंक या UPI ऐप में राशि जमा होने की पुष्टि अवश्य करें।</string>
     <string name="developer_credit">Made by Shiv Dev</string>
+
+    <!-- Welcome & Onboarding -->
+    <string name="welcome_brand_hindi">साउंड बॉक्स इंडिया</string>
+    <string name="welcome_greeting_full">साउंड बॉक्स इंडिया में आपका स्वागत है ❤️</string>
+    <string name="welcome_greeting_hindi">में आपका स्वागत है ❤️</string>
+    <string name="welcome_tagline_hindi">भारत का अपना स्मार्ट पेमेंट साउंड बॉक्स</string>
+    <string name="welcome_cta_start">शुरू करें</string>
+    <string name="welcome_footer_credit">Made with ❤️ by Shiv Dev</string>
+
+    <!-- Shop Setup -->
+    <string name="shop_setup_title">दुकान की जानकारी</string>
+    <string name="shop_setup_subtitle">पेमेंट घोषणा और रसीद के लिए अपनी दुकान का विवरण दर्ज करें।</string>
+    <string name="shop_name_label">दुकान का नाम</string>
+    <string name="shop_name_placeholder">अपनी दुकान का नाम लिखें</string>
+    <string name="shop_location_label">दुकान की लोकेशन</string>
+    <string name="shop_location_placeholder">अपनी दुकान की लोकेशन लिखें</string>
+    <string name="shop_setup_next">आगे बढ़ें</string>
+    <string name="shop_setup_skip">अभी छोड़ें</string>
+    <string name="shop_setup_save">जानकारी सेव करें</string>
+
+    <!-- Permission Center -->
+    <string name="perm_center_title">ऐप को तैयार करें</string>
+    <string name="perm_center_subtitle">बेहतर पेमेंट अलर्ट के लिए जरूरी अनुमतियां चालू करें।</string>
+    <string name="perm_notif_access_cta">Notification Access चालू करें</string>
+    <string name="perm_sms_cta">SMS Permission दें</string>
+    <string name="perm_post_notif_cta">Notification अनुमति दें</string>
+    <string name="perm_open_settings">Open Settings</string>
+    <string name="perm_go_dashboard">डैशबोर्ड पर जाएं</string>
+
+    <!-- UPI QR Delete -->
+    <string name="qr_empty_message">अभी कोई UPI ID नहीं जोड़ी गई है।</string>
+    <string name="qr_add_upi_cta">UPI ID जोड़ें</string>
+    <string name="qr_delete_upi_cta">UPI ID हटाएं</string>
+    <string name="qr_delete_dialog_title">UPI ID हटाएं?</string>
+    <string name="qr_delete_dialog_message">क्या आप इस UPI ID और इससे बना QR Code हमेशा के लिए हटाना चाहते हैं?</string>
+    <string name="qr_delete_dialog_cancel">रद्द करें</string>
+    <string name="qr_delete_dialog_confirm">हां, हटाएं</string>
 </resources>

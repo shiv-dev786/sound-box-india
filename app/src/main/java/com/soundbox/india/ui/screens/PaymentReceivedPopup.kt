@@ -13,7 +13,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,16 +35,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -66,44 +68,32 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.soundbox.india.R
 import com.soundbox.india.core.common.Formatters
 import com.soundbox.india.core.model.Language
 import com.soundbox.india.core.model.PaymentPopupEvent
-import com.soundbox.india.ui.components.TricolorAccentBar
-import com.soundbox.india.ui.theme.CardBorder
-import com.soundbox.india.ui.theme.CardWhite
-import com.soundbox.india.ui.theme.EmeraldBorder
+import com.soundbox.india.tts.AmountWords
 import com.soundbox.india.ui.theme.EmeraldBright
 import com.soundbox.india.ui.theme.EmeraldGreen
-import com.soundbox.india.ui.theme.EmeraldSoft
-import com.soundbox.india.ui.theme.InfoBlueBg
-import com.soundbox.india.ui.theme.InfoBlueBorder
-import com.soundbox.india.ui.theme.InfoBlueText
 import com.soundbox.india.ui.theme.NavyDeep
 import com.soundbox.india.ui.theme.NavyMid
 import com.soundbox.india.ui.theme.RoyalBlue
 import com.soundbox.india.ui.theme.SaffronBorder
 import com.soundbox.india.ui.theme.SaffronOrange
 import com.soundbox.india.ui.theme.SaffronSoft
-import com.soundbox.india.ui.theme.SlatePrimary
-import com.soundbox.india.ui.theme.SlateSecondary
+import com.soundbox.india.ui.theme.SoundboxTheme
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.sin
 
 /**
  * Full-screen celebratory payment received pop-up rendered for real incoming UPI payment events.
- * Shared seamlessly between the in-app overlay ([com.soundbox.india.MainActivity]) and the
- * background/lock-screen full-screen Activity ([com.soundbox.india.PaymentPopupActivity]).
+ * Matches the Payment Alert screen design with Safe Loud Mode compatibility.
  */
 @Composable
 fun PaymentReceivedPopup(
@@ -113,6 +103,7 @@ fun PaymentReceivedPopup(
     onViewHistory: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
+    val palette = SoundboxTheme.colors
 
     var remainingSeconds by remember(event.eventId, autoDismissSeconds) {
         mutableIntStateOf(autoDismissSeconds)
@@ -144,12 +135,11 @@ fun PaymentReceivedPopup(
     )
 
     val formattedAmount = remember(event.amount) { Formatters.money(event.amount) }
-    val spokenAmountLine = remember(event.amount, event.language) {
-        val grouped = Formatters.grouped(event.amount)
+    val spokenSubtitle = remember(event.amount, event.language) {
         when (event.language) {
-            Language.ENGLISH -> "₹$grouped received"
-            Language.HINGLISH -> "₹$grouped prapt hue • ₹$grouped प्राप्त हुए"
-            else -> "₹$grouped प्राप्त हुए"
+            Language.HINDI -> "${AmountWords.hindiAmount(event.amount)} प्राप्त हुए"
+            Language.ENGLISH -> "${AmountWords.englishNumberWords(event.amount).replaceFirstChar { it.uppercase() }} Rupees Received"
+            else -> "₹${Formatters.grouped(event.amount)} Received"
         }
     }
     val dateTimeText = remember(event.timestamp) { Formatters.dateTime(event.timestamp) }
@@ -163,30 +153,14 @@ fun PaymentReceivedPopup(
                 )
             )
             .drawBehind {
-                // Celebratory subtle emerald glow behind badge and soft saffron glow near action CTA
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(
-                            EmeraldGreen.copy(alpha = 0.28f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.5f, size.height * 0.24f),
+                        colors = listOf(EmeraldBright.copy(alpha = 0.28f), Color.Transparent),
+                        center = Offset(size.width * 0.5f, size.height * 0.26f),
                         radius = size.width * 0.62f
                     ),
                     radius = size.width * 0.62f,
-                    center = Offset(size.width * 0.5f, size.height * 0.24f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            SaffronOrange.copy(alpha = 0.14f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.85f, size.height * 0.88f),
-                        radius = size.width * 0.55f
-                    ),
-                    radius = size.width * 0.55f,
-                    center = Offset(size.width * 0.85f, size.height * 0.88f)
+                    center = Offset(size.width * 0.5f, size.height * 0.26f)
                 )
             }
             .statusBarsPadding()
@@ -199,236 +173,167 @@ fun PaymentReceivedPopup(
                 .fillMaxSize()
                 .widthIn(max = 560.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 1. Top Branding Pill
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = Color.White.copy(alpha = 0.10f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                modifier = Modifier.testTag("popup_brand_pill")
+            // 1. Top Back / Title Bar matching reference design
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(start = 8.dp, end = 14.dp, top = 6.dp, bottom = 6.dp)
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("popup_back_button")
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = NavyDeep,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_brand_logo),
-                            contentDescription = "Sound Box India icon",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "Sound Box India",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            TricolorAccentBar()
-                        }
-                        Text(
-                            text = "भारत का अपना पेमेंट साउंड बॉक्स",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.78f)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Close Payment Alert",
+                        tint = Color.White
+                    )
                 }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "Payment Alert",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // 2. Animated Emerald Success Badge with Celebratory Pulse / Soundwave Rings
+            // 2. Animated Emerald Success Seal
             AnimatedSuccessSeal(
                 modifier = Modifier
-                    .size(116.dp)
+                    .size(118.dp)
                     .scale(badgeScale)
             )
 
             Spacer(Modifier.height(14.dp))
 
-            // 3. Headline & Huge Dynamic Amount
+            // 3. Headline, Large Emerald Amount & Spoken Subtitle
             Text(
-                text = "Payment Received / भुगतान प्राप्त हुआ",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(alpha = 0.92f),
+                text = "Payment Received!",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
                 textAlign = TextAlign.Center
             )
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
 
             Text(
                 text = formattedAmount,
                 style = MaterialTheme.typography.displaySmall.copy(
-                    fontSize = 52.sp,
-                    lineHeight = 58.sp,
+                    fontSize = 54.sp,
+                    lineHeight = 60.sp,
                     letterSpacing = (-1.0).sp
                 ),
                 fontWeight = FontWeight.ExtraBold,
-                color = Color.White,
+                color = Color(0xFF22C55E),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.testTag("popup_amount_text")
             )
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
 
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = EmeraldGreen.copy(alpha = 0.24f),
-                border = BorderStroke(1.dp, EmeraldBright.copy(alpha = 0.45f))
-            ) {
-                Text(
-                    text = spokenAmountLine,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFD1FAE5),
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
-                )
-            }
+            Text(
+                text = spokenSubtitle,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White.copy(alpha = 0.90f),
+                textAlign = TextAlign.Center
+            )
 
             Spacer(Modifier.height(20.dp))
 
-            // 4. Crisp White Transaction Details Card
+            // 4. White / Adaptive Details Card
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = CardWhite,
-                border = BorderStroke(1.dp, CardBorder),
+                shape = RoundedCornerShape(20.dp),
+                color = palette.card,
+                border = BorderStroke(1.dp, palette.cardBorder),
                 shadowElevation = 6.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("popup_details_card")
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    // Sender row with initials avatar + dynamic name + UPI app pill
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(listOf(RoyalBlue, EmeraldGreen))
-                                ),
+                                .background(palette.infoBg),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = event.payerInitials,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
+                            Icon(
+                                imageVector = Icons.Filled.AccountBalanceWallet,
+                                contentDescription = null,
+                                tint = RoyalBlue,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Spacer(Modifier.width(10.dp))
+                        Column {
                             Text(
-                                text = "Received from / प्राप्तकर्ता स्रोत",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SlateSecondary
+                                text = event.upiApp.ifBlank { "UPI" },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary
                             )
                             Text(
                                 text = event.displayPayerName,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = SlatePrimary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("popup_payer_name")
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = InfoBlueBg,
-                            border = BorderStroke(1.dp, InfoBlueBorder)
-                        ) {
-                            Text(
-                                text = event.upiApp.ifBlank { "UPI" },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = InfoBlueText,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
                     }
 
                     Spacer(Modifier.height(14.dp))
-                    HorizontalDivider(color = CardBorder)
+                    HorizontalDivider(color = palette.cardBorder)
                     Spacer(Modifier.height(12.dp))
 
-                    // Date & Time row
-                    DetailMetaRow(
-                        label = "Date & Time / दिनांक व समय",
-                        value = dateTimeText
-                    )
-
-                    // Optional real Reference / UTR ID row (strictly hidden if absent — zero fake IDs)
                     if (!event.referenceId.isNullOrBlank()) {
-                        Spacer(Modifier.height(10.dp))
-                        DetailMetaRow(
-                            label = "UPI Ref / UTR ID",
-                            value = event.referenceId
-                        )
-                    }
-
-                    Spacer(Modifier.height(12.dp))
-
-                    // Status row with green SUCCESSFUL • सफल pill
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
                         Text(
-                            text = "Status / स्थिति",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateSecondary
+                            text = "Transaction ID",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textSecondary
                         )
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = EmeraldSoft,
-                            border = BorderStroke(1.dp, EmeraldBorder)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = null,
-                                    tint = EmeraldGreen,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = "SUCCESSFUL • सफल",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = EmeraldGreen
-                                )
-                            }
-                        }
+                        Text(
+                            text = event.referenceId,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary
+                        )
+                        Spacer(Modifier.height(10.dp))
                     }
+
+                    Text(
+                        text = "Date & Time",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textSecondary
+                    )
+                    Text(
+                        text = dateTimeText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary
+                    )
                 }
             }
 
             Spacer(Modifier.height(14.dp))
 
-            // 5. Live Voice Announcement Strip with Animated Green/Saffron Soundwave Bars
+            // 5. Voice & Safe Loud Mode Status Strip
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = Color.White.copy(alpha = 0.10f),
@@ -437,7 +342,7 @@ fun PaymentReceivedPopup(
                     .fillMaxWidth()
                     .testTag("popup_voice_strip")
             ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -455,75 +360,60 @@ fun PaymentReceivedPopup(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (event.soundPlayed) {
-                                    "Loud Voice Announcement Played"
-                                } else {
-                                    "Voice Announcement Muted"
-                                },
+                                text = if (event.soundPlayed) "Voice Announcement Played" else "Voice Muted",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = Color.White
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
-                        LiveAnimatedSoundwaveBars(
-                            active = event.soundPlayed,
-                            modifier = Modifier
-                                .width(56.dp)
-                                .height(22.dp)
-                        )
+                        if (event.soundPlayed && event.ultraLoudMode) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = SaffronSoft.copy(alpha = 0.20f),
+                                border = BorderStroke(1.dp, SaffronBorder.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = "Safe Loud Mode",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFFED7AA),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
                     if (event.announcementText.isNotBlank()) {
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = "\"${event.announcementText}\"",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFFD1FAE5)
                         )
-                    }
-                    if (event.soundPlayed && event.ultraLoudMode) {
-                        Spacer(Modifier.height(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = SaffronSoft.copy(alpha = 0.18f),
-                            border = BorderStroke(1.dp, SaffronBorder.copy(alpha = 0.45f))
-                        ) {
-                            Text(
-                                text = "300% Loud Mode Active",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFFED7AA),
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                            )
-                        }
                     }
                 }
             }
 
             Spacer(Modifier.height(20.dp))
 
-            // 6. Primary Action Button (Vibrant Saffron Orange #F37021)
+            // 6. Primary Emerald OK Button
             Button(
                 onClick = onDismiss,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = SaffronOrange,
+                    containerColor = EmeraldBright,
                     contentColor = Color.White
                 ),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
+                    .height(52.dp)
                     .testTag("popup_done_button")
             ) {
                 Text(
                     text = if (autoDismissSeconds > 0 && remainingSeconds > 0) {
-                        "DONE • ठीक है (${remainingSeconds}s)"
+                        "OK (${remainingSeconds}s)"
                     } else {
-                        "DONE • ठीक है"
+                        "OK"
                     },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
@@ -531,38 +421,43 @@ fun PaymentReceivedPopup(
                 )
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
 
-            // Secondary View History link (minimum 48.dp touch target)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
+            // 7. Secondary View History Button
+            OutlinedButton(
+                onClick = onViewHistory,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
                 modifier = Modifier
-                    .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onViewHistory)
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
                     .testTag("popup_view_history_button")
             ) {
                 Icon(
                     imageVector = Icons.Filled.History,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.90f),
+                    tint = Color.White,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "View History / इतिहास देखें",
+                    text = "View History",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = 0.92f)
+                    color = Color.White
                 )
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // Footer privacy note
+            LiveAnimatedSoundwaveBars(
+                active = event.soundPlayed,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp)
+            )
+
+            Spacer(Modifier.height(8.dp))
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
@@ -571,45 +466,18 @@ fun PaymentReceivedPopup(
                 Icon(
                     imageVector = Icons.Filled.Lock,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.62f),
-                    modifier = Modifier.size(13.dp)
+                    tint = Color.White.copy(alpha = 0.60f),
+                    modifier = Modifier.size(12.dp)
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(
-                    text = "Stored locally on your device • 100% Private",
+                    text = "Detected from device notification • Stored locally only",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.68f),
+                    color = Color.White.copy(alpha = 0.65f),
                     textAlign = TextAlign.Center
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun DetailMetaRow(
-    label: String,
-    value: String
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = SlateSecondary
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Bold,
-            color = SlatePrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -639,25 +507,18 @@ private fun AnimatedSuccessSeal(modifier: Modifier = Modifier) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val maxRadius = size.minDimension / 2f
             val baseRadius = maxRadius * 0.54f
-
-            // Ring 1 — emerald pulse
-            val r1 = baseRadius + (maxRadius - baseRadius) * ring1
             drawCircle(
                 color = EmeraldBright.copy(alpha = (1f - ring1) * 0.55f),
-                radius = r1,
+                radius = baseRadius + (maxRadius - baseRadius) * ring1,
                 style = Stroke(width = 3.dp.toPx())
             )
-
-            // Ring 2 — subtle saffron/emerald harmonic wave
-            val r2 = baseRadius + (maxRadius - baseRadius) * ring2
             drawCircle(
-                color = SaffronOrange.copy(alpha = (1f - ring2) * 0.35f),
-                radius = r2,
+                color = Color(0xFF4ADE80).copy(alpha = (1f - ring2) * 0.35f),
+                radius = baseRadius + (maxRadius - baseRadius) * ring2,
                 style = Stroke(width = 2.dp.toPx())
             )
         }
 
-        // Outer soft halo
         Box(
             modifier = Modifier
                 .size(76.dp)
@@ -665,14 +526,11 @@ private fun AnimatedSuccessSeal(modifier: Modifier = Modifier) {
                 .background(EmeraldGreen.copy(alpha = 0.28f)),
             contentAlignment = Alignment.Center
         ) {
-            // Core glowing emerald seal
             Box(
                 modifier = Modifier
                     .size(62.dp)
                     .clip(CircleShape)
-                    .background(
-                        Brush.verticalGradient(listOf(EmeraldBright, EmeraldGreen))
-                    ),
+                    .background(Brush.verticalGradient(listOf(EmeraldBright, EmeraldGreen))),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -702,24 +560,24 @@ private fun LiveAnimatedSoundwaveBars(
         label = "wave_phase"
     )
 
-    val barCount = 9
+    val barCount = 24
     Canvas(modifier = modifier) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas
-        val barWidth = size.width / (barCount * 1.85f)
+        val barWidth = size.width / (barCount * 2.1f)
         val gap = (size.width - barWidth * barCount) / (barCount - 1).coerceAtLeast(1)
         for (i in 0 until barCount) {
             val fraction = if (active) {
-                val wave = (sin(phase + i * 0.72f) + 1f) / 2f
-                0.28f + wave * 0.72f
+                val wave = (sin(phase + i * 0.52f) + 1f) / 2f
+                0.24f + wave * 0.76f
             } else {
-                0.22f
+                0.18f
             }
             val barHeight = size.height * fraction
             val x = i * (barWidth + gap)
             val y = (size.height - barHeight) / 2f
-            val color = if (i % 2 == 0) EmeraldBright else SaffronOrange
+            val color = if (i % 3 == 0) SaffronOrange else EmeraldBright
             drawRoundRect(
-                color = if (active) color else Color.White.copy(alpha = 0.35f),
+                color = if (active) color.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.3f),
                 topLeft = Offset(x, y),
                 size = Size(barWidth, barHeight),
                 cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)

@@ -7,7 +7,6 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.net.Uri
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -37,8 +36,11 @@ object UpiQrGenerator {
         val cleanId = upiId.trim()
         val cleanName = payeeName.trim().ifBlank { "Merchant" }
         // Keep '@' and safe VPA characters unencoded in `pa` for maximum compatibility across all UPI scanners.
-        val encodedPa = Uri.encode(cleanId, "@._-")
-        val encodedPn = Uri.encode(cleanName)
+        val encodedPa = java.net.URLEncoder.encode(cleanId, "UTF-8")
+            .replace("%40", "@")
+            .replace("+", "%20")
+        val encodedPn = java.net.URLEncoder.encode(cleanName, "UTF-8")
+            .replace("+", "%20")
         return "upi://pay?pa=$encodedPa&pn=$encodedPn&cu=INR"
     }
 

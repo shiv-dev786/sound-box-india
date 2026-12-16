@@ -8,6 +8,24 @@ enum class TransactionSource(val label: String) {
     MANUAL("Manual")
 }
 
+enum class PaymentType(val label: String) {
+    RECEIVED("Received"),
+    REFUND("Refund"),
+    REVERSAL("Reversal")
+}
+
+enum class ValidationStatus(val label: String) {
+    HIGH_CONFIDENCE("Verified Format"),
+    PARSED("Parsed Alert"),
+    MANUAL("Manual")
+}
+
+enum class AnnouncementStatus(val label: String) {
+    SPOKEN("Spoken"),
+    MUTED("Muted"),
+    SKIPPED("Skipped")
+}
+
 data class Transaction(
     val id: Long,
     val transactionId: String,
@@ -15,5 +33,9 @@ data class Transaction(
     val payerName: String,
     val upiApp: String,
     val timestamp: Long,
-    val source: TransactionSource
+    val source: TransactionSource,
+    val referenceId: String? = null,
+    val paymentType: PaymentType = PaymentType.RECEIVED,
+    val validationStatus: ValidationStatus = ValidationStatus.PARSED,
+    val announcementStatus: AnnouncementStatus = AnnouncementStatus.SPOKEN
 )

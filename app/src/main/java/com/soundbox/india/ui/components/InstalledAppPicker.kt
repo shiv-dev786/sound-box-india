@@ -29,10 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.soundbox.india.ui.theme.GlassSurface
-import com.soundbox.india.ui.theme.NeonCyan
-import com.soundbox.india.ui.theme.TextPrimary
-import com.soundbox.india.ui.theme.TextSecondary
+import com.soundbox.india.ui.theme.SoundboxTheme
 
 data class InstalledApp(val label: String, val packageName: String)
 
@@ -41,6 +38,7 @@ fun InstalledAppPicker(
     onDismiss: () -> Unit,
     onPick: (String, String) -> Unit
 ) {
+    val palette = SoundboxTheme.colors
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     val apps = remember { loadLaunchableApps(context) }
@@ -53,9 +51,9 @@ fun InstalledAppPicker(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GlassSurface,
-        titleContentColor = TextPrimary,
-        textContentColor = TextSecondary,
+        containerColor = palette.card,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
         title = { Text("Add a UPI app") },
         text = {
             Column {
@@ -80,16 +78,16 @@ fun InstalledAppPicker(
                                 Text(
                                     app.label,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = TextPrimary
+                                    color = palette.textPrimary
                                 )
                                 Text(
                                     app.packageName,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary
+                                    color = palette.textSecondary
                                 )
                             }
                             TextButton(onClick = { onPick(app.label, app.packageName) }) {
-                                Text("Add", color = NeonCyan)
+                                Text("Add", color = palette.primaryAction)
                             }
                         }
                     }
@@ -97,7 +95,7 @@ fun InstalledAppPicker(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close", color = NeonCyan) }
+            TextButton(onClick = onDismiss) { Text("Close", color = palette.primaryAction) }
         }
     )
 }

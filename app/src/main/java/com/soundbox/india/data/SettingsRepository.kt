@@ -17,6 +17,7 @@ import com.soundbox.india.core.common.AppLog
 import com.soundbox.india.core.model.AmountFormat
 import com.soundbox.india.core.model.AnnouncementBlock
 import com.soundbox.india.core.model.AnnouncementPreset
+import com.soundbox.india.core.model.AppLockTimeout
 import com.soundbox.india.core.model.AppSettings
 import com.soundbox.india.core.model.Language
 import com.soundbox.india.core.model.PopupAutoDismiss
@@ -75,8 +76,14 @@ class SettingsRepository(private val context: Context) {
         val PERSONALISED_EXP = booleanPreferencesKey("personalised_experience")
         val DEVICE_ONLY_BACKUP = booleanPreferencesKey("device_only_backup")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
+        val APP_LOCK_TIMEOUT = stringPreferencesKey("app_lock_timeout")
+        val NOTIFICATION_PERMISSION_ASKED = booleanPreferencesKey("notification_permission_asked")
+        val SMS_PERMISSION_ASKED = booleanPreferencesKey("sms_permission_asked")
         val FULL_SCREEN_POPUP_ENABLED = booleanPreferencesKey("full_screen_popup_enabled")
         val POPUP_AUTO_DISMISS = stringPreferencesKey("popup_auto_dismiss")
+        val UI_LANGUAGE = stringPreferencesKey("ui_language")
+        val USE_24H_TIME = booleanPreferencesKey("use_24h_time")
+        val PAUSE_ON_CALL = booleanPreferencesKey("pause_on_call")
 
         val LEGACY_UPI_ID = stringPreferencesKey("upi_id")
     }
@@ -93,15 +100,20 @@ class SettingsRepository(private val context: Context) {
                     profileName = SecretBox.read(prefs[Keys.PROFILE_NAME].orEmpty())
                         .take(MAX_PROFILE_NAME),
                     language = prefs[Keys.LANGUAGE]?.let(Language::fromCode) ?: Language.HINDI,
+                    uiLanguage = com.soundbox.india.core.model.UiLanguage.fromCode(prefs[Keys.UI_LANGUAGE]),
                     theme = runCatching {
                         ThemeMode.valueOf(prefs[Keys.THEME] ?: ThemeMode.LIGHT.name)
                     }.getOrDefault(ThemeMode.LIGHT),
+                    use24HourTime = prefs[Keys.USE_24H_TIME] ?: false,
                     muted = prefs[Keys.MUTED] ?: false,
                     alertsEnabled = prefs[Keys.ALERTS_ENABLED] ?: true,
                     smsMode = prefs[Keys.SMS_MODE] ?: false,
+                    pauseOnCall = prefs[Keys.PAUSE_ON_CALL] ?: true,
                     endingNote = SecretBox.read(prefs[Keys.ENDING_NOTE].orEmpty()).take(MAX_NOTE),
                     thankYouMessage = SecretBox.read(prefs[Keys.THANK_YOU].orEmpty()).take(MAX_NOTE),
                     onboardingComplete = prefs[Keys.ONBOARDING] ?: false,
+                    notificationPermissionAskedOnce = prefs[Keys.NOTIFICATION_PERMISSION_ASKED] ?: false,
+                    smsPermissionAskedOnce = prefs[Keys.SMS_PERMISSION_ASKED] ?: false,
                     disabledApps = prefs[Keys.DISABLED_APPS].orEmpty(),
                     speechRate = (prefs[Keys.SPEECH_RATE] ?: AppSettings.DEFAULT_SPEECH_RATE)
                         .coerceIn(AppSettings.MIN_SPEECH, AppSettings.MAX_SPEECH),
@@ -131,6 +143,7 @@ class SettingsRepository(private val context: Context) {
                     personalisedExperience = prefs[Keys.PERSONALISED_EXP] ?: false,
                     deviceOnlyBackup = prefs[Keys.DEVICE_ONLY_BACKUP] ?: true,
                     appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
+                    appLockTimeout = AppLockTimeout.fromCode(prefs[Keys.APP_LOCK_TIMEOUT]),
                     fullScreenPopupEnabled = prefs[Keys.FULL_SCREEN_POPUP_ENABLED] ?: true,
                     popupAutoDismiss = PopupAutoDismiss.fromCode(prefs[Keys.POPUP_AUTO_DISMISS])
                 )
@@ -159,13 +172,20 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setLanguage(value: Language) = edit { it[Keys.LANGUAGE] = value.code }
 
+    suspend fun setUiLanguage(value: com.soundbox.india.core.model.UiLanguage) =
+        edit { it[Keys.UI_LANGUAGE] = value.code }
+
     suspend fun setTheme(value: ThemeMode) = edit { it[Keys.THEME] = value.name }
+
+    suspend fun setUse24HourTime(value: Boolean) = edit { it[Keys.USE_24H_TIME] = value }
 
     suspend fun setMuted(value: Boolean) = edit { it[Keys.MUTED] = value }
 
     suspend fun setAlertsEnabled(value: Boolean) = edit { it[Keys.ALERTS_ENABLED] = value }
 
     suspend fun setSmsMode(value: Boolean) = edit { it[Keys.SMS_MODE] = value }
+
+    suspend fun setPauseOnCall(value: Boolean) = edit { it[Keys.PAUSE_ON_CALL] = value }
 
     suspend fun setEndingNote(value: String) =
         edit { writeEncrypted(it, Keys.ENDING_NOTE, value.trim().take(MAX_NOTE)) }
@@ -174,6 +194,12 @@ class SettingsRepository(private val context: Context) {
         edit { writeEncrypted(it, Keys.THANK_YOU, value.trim().take(MAX_NOTE)) }
 
     suspend fun setOnboardingComplete(value: Boolean) = edit { it[Keys.ONBOARDING] = value }
+
+    suspend fun setNotificationPermissionAskedOnce(value: Boolean) =
+        edit { it[Keys.NOTIFICATION_PERMISSION_ASKED] = value }
+
+    suspend fun setSmsPermissionAskedOnce(value: Boolean) =
+        edit { it[Keys.SMS_PERMISSION_ASKED] = value }
 
     suspend fun setAppEnabled(packageName: String, enabled: Boolean) = edit { prefs ->
         val current = prefs[Keys.DISABLED_APPS].orEmpty()
@@ -246,6 +272,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setAppLockEnabled(value: Boolean) =
         edit { it[Keys.APP_LOCK_ENABLED] = value }
+
+    suspend fun setAppLockTimeout(value: AppLockTimeout) =
+        edit { it[Keys.APP_LOCK_TIMEOUT] = value.code }
 
     suspend fun setFullScreenPopupEnabled(value: Boolean) =
         edit { it[Keys.FULL_SCREEN_POPUP_ENABLED] = value }

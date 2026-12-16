@@ -1,10 +1,7 @@
 package com.soundbox.india.ui.screens
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,32 +13,29 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Policy
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Sms
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,595 +54,443 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.soundbox.india.BuildConfig
-import com.soundbox.india.R
+import com.soundbox.india.core.common.Formatters
+import com.soundbox.india.core.model.AppLockTimeout
 import com.soundbox.india.core.model.AppSettings
+import com.soundbox.india.core.model.UiLanguage
+import com.soundbox.india.data.LocalStorageManager
 import com.soundbox.india.data.SavedLocalFile
 import com.soundbox.india.ui.components.ConfirmDialog
 import com.soundbox.india.ui.components.GlassCard
-import com.soundbox.india.ui.components.NeonButton
-import com.soundbox.india.ui.components.NeonOutlineButton
 import com.soundbox.india.ui.components.NeonSwitch
-import com.soundbox.india.ui.components.SaffronButton
-import com.soundbox.india.ui.components.SavedFilesSection
 import com.soundbox.india.ui.components.SectionLabel
-import com.soundbox.india.ui.components.SettingRow
-import com.soundbox.india.update.UpdateState
-import com.soundbox.india.ui.theme.CardBorder
-import com.soundbox.india.ui.theme.CardWhite
-import com.soundbox.india.ui.theme.DangerBorder
-import com.soundbox.india.ui.theme.DangerRed
-import com.soundbox.india.ui.theme.DangerSoft
-import com.soundbox.india.ui.theme.EmeraldBorder
-import com.soundbox.india.ui.theme.EmeraldGreen
-import com.soundbox.india.ui.theme.EmeraldSoft
 import com.soundbox.india.ui.theme.NavyDeep
 import com.soundbox.india.ui.theme.NavyMid
-import com.soundbox.india.ui.theme.OffWhiteBg
 import com.soundbox.india.ui.theme.RoyalBlue
-import com.soundbox.india.ui.theme.SaffronOrange
-import com.soundbox.india.ui.theme.SlatePrimary
-import com.soundbox.india.ui.theme.SlateSecondary
-import com.soundbox.india.ui.theme.SurfaceMuted
+import com.soundbox.india.ui.theme.SoundboxTheme
 
+/**
+ * Privacy & Security screen matching the clean Sound Box India fintech layout:
+ * Emerald shield banner, App Lock + AES-256-GCM + Encrypted Backup indicators,
+ * Backup / Restore picker / Clear Data actions, and Privacy Policy dialog.
+ */
 @Composable
 fun PrivacyScreen(
     settings: AppSettings,
     transactionCount: Int,
     storageSizeLabel: String,
-    listenerEnabled: Boolean,
-    batteryExempt: Boolean = true,
     savedFiles: List<SavedLocalFile>,
-    updateState: UpdateState,
     onBack: () -> Unit,
-    onShareAnonymousUsage: (Boolean) -> Unit,
-    onPersonalisedExperience: (Boolean) -> Unit,
-    onDeviceOnlyBackup: (Boolean) -> Unit,
     onToggleAppLock: (Boolean) -> Unit,
-    onToggleBankSms: (Boolean) -> Unit = {},
-    onOpenBatterySettings: () -> Unit = {},
+    onSelectAppLockTimeout: (AppLockTimeout) -> Unit = {},
+    onBackupNow: () -> Unit,
+    onRestoreBackupFile: (SavedLocalFile) -> Unit,
     onClearTransactionHistory: () -> Unit,
     onClearAlertHistory: () -> Unit,
-    onOpenListenerSettings: () -> Unit,
-    onBackupNow: () -> Unit,
-    onRefreshSavedFiles: () -> Unit,
-    onOpenSavedFile: (SavedLocalFile) -> Unit,
-    onDeleteSavedFile: (SavedLocalFile) -> Unit,
-    onCheckForUpdates: () -> Unit,
-    onOpenReleasesPage: () -> Unit,
-    onShareApp: () -> Unit
+    onResetApp: () -> Unit
 ) {
-    val context = LocalContext.current
-    var confirmClearTx by remember { mutableStateOf(false) }
-    var confirmClearAlerts by remember { mutableStateOf(false) }
-    var showPolicyDialog by remember { mutableStateOf(false) }
-    var showTermsDialog by remember { mutableStateOf(false) }
+    BackHandler(onBack = onBack)
+    val palette = SoundboxTheme.colors
+    val isHindiUi = settings.uiLanguage == UiLanguage.HINDI
 
-    fun openAppDetailsSettings() {
-        runCatching {
-            val intent = Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.fromParts("package", context.packageName, null)
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-        }
+    val backupFiles = remember(savedFiles) {
+        savedFiles.filter { LocalStorageManager.isRestoreBackupFile(it.name) }
     }
 
-    LazyColumn(
+    var showRestorePicker by remember { mutableStateOf(false) }
+    var showClearOptions by remember { mutableStateOf(false) }
+    var confirmClearTx by remember { mutableStateOf(false) }
+    var confirmClearAlerts by remember { mutableStateOf(false) }
+    var confirmResetAll by remember { mutableStateOf(false) }
+    var showPolicyDialog by remember { mutableStateOf(false) }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(OffWhiteBg),
-        contentPadding = PaddingValues(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .background(palette.background),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Header: Back Arrow + Privacy Settings + Green Shield Icon
-        item(key = "privacy_header") {
-            Column(
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 600.dp)
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
                     .background(Brush.verticalGradient(listOf(NavyDeep, NavyMid)))
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 14.dp)
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("privacy_back_button")
                 ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("privacy_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back to Home",
-                            tint = Color.White
-                        )
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = "Privacy Settings",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "Your data. Your control. No login needed.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.78f)
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(11.dp),
-                        color = NavyDeep,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                        modifier = Modifier
-                            .padding(end = 6.dp)
-                            .size(42.dp)
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_brand_logo),
-                            contentDescription = "Sound Box India icon",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-            }
-        }
-
-        // Hero Trust Banner (Soft Mint Green Gradient + 3D Security Shield)
-        item(key = "privacy_hero_banner") {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, EmeraldBorder),
-                shadowElevation = 2.dp,
-                color = Color.Transparent
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(EmeraldSoft, Color(0xFFD1FAE5))
-                            )
-                        )
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.img_privacy_shield_1797222674214),
-                        contentDescription = "Security privacy shield",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(74.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = Color.White
                     )
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = "We respect your privacy",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = EmeraldGreen
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Sound Box India works without login. Your shop data stays on this device unless you choose to share it.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlatePrimary
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = EmeraldGreen
-                        ) {
-                            Text(
-                                text = "• No Login  • No Account Needed",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
                 }
-            }
-        }
-
-        // DATA PRIVACY Section
-        item(key = "privacy_data_section") {
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                SectionLabel("Data Privacy", modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
-                GlassCard(contentPadding = 16.dp) {
-                    SettingRow(
-                        title = "Share anonymous usage data",
-                        subtitle = "Off by default — no analytics SDKs included"
-                    ) {
-                        NeonSwitch(
-                            checked = settings.shareAnonymousUsage,
-                            onCheckedChange = onShareAnonymousUsage
-                        )
-                    }
-                    HorizontalDivider(color = CardBorder)
-                    SettingRow(
-                        title = "Personalised experience",
-                        subtitle = "Keep local voice & language suggestions on device"
-                    ) {
-                        NeonSwitch(
-                            checked = settings.personalisedExperience,
-                            onCheckedChange = onPersonalisedExperience
-                        )
-                    }
-                    HorizontalDivider(color = CardBorder)
-                    SettingRow(
-                        title = "Backup to this device only",
-                        subtitle = "Encrypted AES-256 local Room storage, no cloud sync"
-                    ) {
-                        NeonSwitch(
-                            checked = settings.deviceOnlyBackup,
-                            onCheckedChange = onDeviceOnlyBackup
-                        )
-                    }
-                    HorizontalDivider(color = CardBorder)
-                    SettingRow(
-                        title = "Privacy Policy",
-                        subtitle = "How your local payment alerts are protected",
-                        onClick = { showPolicyDialog = true }
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = "Open Privacy Policy",
-                            tint = SlateSecondary
-                        )
-                    }
-                }
-            }
-        }
-
-        // APP SECURITY & ENCRYPTION Section (AES-256-GCM + App Lock + Integrity Awareness)
-        item(key = "privacy_security_section") {
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                SectionLabel("App Security & Encryption", modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
-                GlassCard(contentPadding = 16.dp) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (settings.appLockEnabled) EmeraldSoft else SurfaceMuted),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Fingerprint,
-                                contentDescription = null,
-                                tint = if (settings.appLockEnabled) EmeraldGreen else NavyDeep,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "Unlock with Phone Screen Lock",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = SlatePrimary
-                            )
-                            Text(
-                                text = "फ़ोन स्क्रीन लॉक से खोलें • Fingerprint, Face, or Phone PIN",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateSecondary
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        NeonSwitch(
-                            checked = settings.appLockEnabled,
-                            onCheckedChange = onToggleAppLock,
-                            activeColor = EmeraldGreen
-                        )
-                    }
-
-                    HorizontalDivider(color = CardBorder, modifier = Modifier.padding(vertical = 10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(EmeraldSoft),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Lock,
-                                contentDescription = null,
-                                tint = EmeraldGreen,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "End-to-End Local Encryption",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = SlatePrimary
-                            )
-                            Text(
-                                text = "AES-256-GCM • Android Keystore Active",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateSecondary
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = EmeraldSoft,
-                            border = BorderStroke(1.dp, EmeraldBorder)
-                        ) {
-                            Text(
-                                text = "AES-256 ✓",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = EmeraldGreen,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // CLEAR HISTORY Section
-        item(key = "privacy_clear_history") {
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                SectionLabel("Clear History", modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
-                GlassCard(contentPadding = 16.dp) {
-                    SettingRow(
-                        title = "Transaction History",
-                        subtitle = "$transactionCount payment${if (transactionCount == 1) "" else "s"} • $storageSizeLabel"
-                    ) {
-                        DangerPillButton(
-                            label = "Clear",
-                            onClick = { confirmClearTx = true },
-                            testTag = "clear_transaction_history_button"
-                        )
-                    }
-                    HorizontalDivider(color = CardBorder)
-                    SettingRow(
-                        title = "Alert History",
-                        subtitle = "Clears recent alert logs without resetting settings"
-                    ) {
-                        DangerPillButton(
-                            label = "Delete",
-                            onClick = { confirmClearAlerts = true },
-                            testTag = "clear_alert_history_button"
-                        )
-                    }
-                }
-            }
-        }
-
-        // SAVED FILES / LOCAL STORAGE FOLDER Section
-        item(key = "privacy_saved_files") {
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                SectionLabel("Local Storage Folder", modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
-                SavedFilesSection(
-                    files = savedFiles,
-                    onBackupNow = onBackupNow,
-                    onRefresh = onRefreshSavedFiles,
-                    onOpenFile = onOpenSavedFile,
-                    onDeleteFile = onDeleteSavedFile
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (isHindiUi) "प्राइवेसी और सुरक्षा" else "Privacy & Security",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
                 )
             }
-        }
 
-        // APP PERMISSIONS & BACKGROUND PROTECTION Section
-        item(key = "privacy_permissions") {
-            val bankSmsActive = settings.smsMode && listenerEnabled
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                SectionLabel("Permissions & Background Protection", modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
-                GlassCard(contentPadding = 16.dp) {
-                    PermissionStatusRow(
-                        icon = Icons.Filled.Notifications,
-                        title = "Notification Access",
-                        subtitle = "Primary permission — locally reads incoming UPI payment alerts",
-                        allowed = listenerEnabled,
-                        onClick = onOpenListenerSettings,
-                        testTag = "perm_notifications_row"
-                    )
-                    HorizontalDivider(color = CardBorder)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Emerald Shield Hero Banner
+                item(key = "privacy_shield_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = palette.emeraldSoft,
+                        border = BorderStroke(1.dp, palette.emeraldBorder),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (bankSmsActive) EmeraldSoft else SurfaceMuted),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Sms,
-                                contentDescription = null,
-                                tint = if (bankSmsActive) EmeraldGreen else SlateSecondary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "Bank SMS Notification Backup",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = SlatePrimary
-                            )
-                            Text(
-                                text = "बैंक मैसेज नोटिफ़िकेशन बैकअप • Uses Notification Access (no SMS permission)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateSecondary
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Box(modifier = Modifier.testTag("privacy_bank_sms_switch")) {
-                            NeonSwitch(
-                                checked = bankSmsActive,
-                                onCheckedChange = onToggleBankSms,
-                                activeColor = EmeraldGreen
-                            )
-                        }
-                    }
-                    HorizontalDivider(color = CardBorder)
-                    PermissionStatusRow(
-                        icon = Icons.Filled.BatteryChargingFull,
-                        title = "Battery & Background Protection",
-                        subtitle = "बैटरी व बैकग्राउंड सेटिंग • Keep voice alerts active even when screen is off",
-                        allowed = batteryExempt,
-                        allowedLabel = "Unrestricted",
-                        deniedLabel = "Restricted",
-                        onClick = onOpenBatterySettings,
-                        testTag = "perm_battery_protection_row"
-                    )
-                    if (!batteryExempt) {
-                        Spacer(Modifier.height(6.dp))
-                        NeonOutlineButton(
-                            text = "Open Battery Optimization Settings",
-                            onClick = onOpenBatterySettings,
-                            tint = SaffronOrange,
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("privacy_battery_settings_button")
-                        )
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    HorizontalDivider(color = CardBorder)
-                    PermissionStatusRow(
-                        icon = Icons.Filled.Storage,
-                        title = "Scoped Local Storage",
-                        subtitle = "Documents/SoundBoxIndia/ — 100% local, zero broad storage permissions",
-                        allowed = true,
-                        onClick = ::openAppDetailsSettings,
-                        testTag = "perm_storage_row"
-                    )
-                }
-            }
-        }
-
-        // APP UPDATES Section (Play Protect-safe browser release download)
-        item(key = "privacy_app_updates") {
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                SectionLabel("App Updates", modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
-                AppUpdateCard(
-                    updateState = updateState,
-                    onCheck = onCheckForUpdates,
-                    onOpenReleasesPage = onOpenReleasesPage
-                )
-            }
-        }
-
-        // ABOUT APP Section
-        item(key = "privacy_about") {
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                SectionLabel("About App", modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
-                GlassCard(contentPadding = 16.dp) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_brand_logo),
-                            contentDescription = "Sound Box India logo",
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "Sound Box India",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = SlatePrimary
+                                .padding(horizontal = 18.dp, vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.emeraldBright),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Shield,
+                                    contentDescription = "Privacy shield",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(32.dp)
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = EmeraldSoft,
-                                    border = BorderStroke(1.dp, EmeraldBorder)
-                                ) {
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = if (isHindiUi) "आपकी प्राइवेसी हमारी प्राथमिकता है" else "Your Privacy is Our Priority",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.emerald,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = if (isHindiUi) "कोई लॉगिन नहीं • 100% ऑफ़लाइन और सुरक्षित" else "No Login, 100% Offline & On-Device",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+
+                // Security Features Card
+                item(key = "privacy_security_features") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionLabel(
+                            text = if (isHindiUi) "सुरक्षा सुविधाएं" else "Security Features",
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                        GlassCard(contentPadding = 16.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconBox(
+                                    icon = Icons.Filled.Fingerprint,
+                                    tint = if (settings.appLockEnabled) palette.emeraldBright else palette.textSecondary,
+                                    bg = if (settings.appLockEnabled) palette.emeraldSoft else palette.surfaceMuted
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
                                     Text(
-                                        text = "v${BuildConfig.VERSION_NAME}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = EmeraldGreen,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        text = if (isHindiUi) "ऐप लॉक (फिंगरप्रिंट / पिन)" else "App Lock (Fingerprint / PIN)",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textPrimary
+                                    )
+                                    Text(
+                                        text = if (isHindiUi) "फ़ोन स्क्रीन लॉक से ऐप सुरक्षित रखें" else "Protect shop data with device biometrics or PIN",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.textSecondary
+                                    )
+                                }
+                                Box(Modifier.testTag("privacy_app_lock_switch")) {
+                                    NeonSwitch(
+                                        checked = settings.appLockEnabled,
+                                        onCheckedChange = onToggleAppLock
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "Made by Shiv Dev",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateSecondary
+
+                            if (settings.appLockEnabled) {
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    text = if (isHindiUi) "लॉक टाइमआउट (बैकग्राउंड के बाद)" else "Auto-lock Timeout",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textSecondary
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AppLockTimeout.entries.forEach { option ->
+                                        val selected = settings.appLockTimeout == option
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = if (selected) palette.primaryAction else palette.surfaceMuted,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (selected) palette.primaryAction else palette.cardBorder
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(50))
+                                                .clickable { onSelectAppLockTimeout(option) }
+                                                .testTag("app_lock_timeout_${option.name.lowercase()}")
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.padding(vertical = 8.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = if (isHindiUi) option.labelHi else option.labelEn,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (selected) Color.White else palette.textPrimary,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = palette.cardBorder, modifier = Modifier.padding(vertical = 12.dp))
+
+                            SecurityStatusLine(
+                                icon = Icons.Filled.Lock,
+                                title = "AES-256-GCM Encryption",
+                                subtitle = "Android Keystore active for local storage"
+                            )
+
+                            HorizontalDivider(color = palette.cardBorder, modifier = Modifier.padding(vertical = 12.dp))
+
+                            SecurityStatusLine(
+                                icon = Icons.Filled.VerifiedUser,
+                                title = "Encrypted Backup",
+                                subtitle = "Backups in Documents/SoundBoxIndia/ use AES-256"
                             )
                         }
                     }
+                }
 
-                    Spacer(Modifier.height(14.dp))
-                    HorizontalDivider(color = CardBorder)
-                    Spacer(Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FooterLink(
-                            text = "Terms of Use",
+                // Data Actions Card
+                item(key = "privacy_data_actions") {
+                    GlassCard(contentPadding = 6.dp) {
+                        PrivacyActionRow(
+                            icon = Icons.Filled.Backup,
+                            iconTint = if (palette.isDark) Color(0xFF60A5FA) else RoyalBlue,
+                            badgeBg = palette.infoBg,
+                            title = if (isHindiUi) "बैकअप डेटा" else "Backup Data",
+                            subtitle = if (isHindiUi) "Documents में नया एन्क्रिप्टेड बैकअप बनाएं" else "Save encrypted backup to Documents/SoundBoxIndia",
+                            onClick = onBackupNow,
+                            testTag = "privacy_backup_data_row"
+                        )
+                        HorizontalDivider(color = palette.cardBorder, modifier = Modifier.padding(horizontal = 12.dp))
+                        PrivacyActionRow(
+                            icon = Icons.Filled.Restore,
+                            iconTint = palette.emeraldBright,
+                            badgeBg = palette.emeraldSoft,
+                            title = if (isHindiUi) "डेटा रीस्टोर करें" else "Restore Data",
+                            subtitle = if (backupFiles.isEmpty()) {
+                                "No local .enc backup files found yet"
+                            } else {
+                                "${backupFiles.size} encrypted backup file${if (backupFiles.size == 1) "" else "s"} ready"
+                            },
+                            onClick = { showRestorePicker = true },
+                            testTag = "privacy_restore_data_row"
+                        )
+                        HorizontalDivider(color = palette.cardBorder, modifier = Modifier.padding(horizontal = 12.dp))
+                        PrivacyActionRow(
+                            icon = Icons.Filled.DeleteForever,
+                            iconTint = palette.danger,
+                            badgeBg = palette.dangerSoft,
+                            title = if (isHindiUi) "डेटा साफ़ करें" else "Clear Data",
+                            subtitle = "$transactionCount payments • $storageSizeLabel on device",
+                            onClick = { showClearOptions = true },
+                            testTag = "privacy_clear_data_row"
+                        )
+                        HorizontalDivider(color = palette.cardBorder, modifier = Modifier.padding(horizontal = 12.dp))
+                        PrivacyActionRow(
                             icon = Icons.Filled.Policy,
-                            onClick = { showTermsDialog = true }
+                            iconTint = palette.textPrimary,
+                            badgeBg = palette.surfaceMuted,
+                            title = if (isHindiUi) "प्राइवेसी पॉलिसी" else "Privacy Policy",
+                            subtitle = "Zero login, zero telemetry, 100% local",
+                            onClick = { showPolicyDialog = true },
+                            testTag = "privacy_policy_row"
                         )
+                    }
+                }
+
+                // Local-only footer pill
+                item(key = "privacy_footer_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.infoBg,
+                        border = BorderStroke(1.dp, palette.infoBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text(
-                            text = "Made by Shiv Dev",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = if (isHindiUi) {
+                                "आपका सारा डेटा केवल आपके फ़ोन में ही सुरक्षित रहता है"
+                            } else {
+                                "Your data stays on your device only"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = EmeraldGreen
-                        )
-                        FooterLink(
-                            text = "Share App",
-                            icon = Icons.Filled.Share,
-                            onClick = onShareApp
+                            color = palette.infoText,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp, horizontal = 16.dp)
                         )
                     }
                 }
             }
         }
+    }
+
+    if (showRestorePicker) {
+        AlertDialog(
+            onDismissRequest = { showRestorePicker = false },
+            containerColor = palette.card,
+            title = {
+                Text(
+                    text = "Restore Encrypted Backup",
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary
+                )
+            },
+            text = {
+                if (backupFiles.isEmpty()) {
+                    Text(
+                        text = "No encrypted backup (.enc) files were found in Documents/SoundBoxIndia/. Tap 'Backup Data' first to create one.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(backupFiles, key = { it.uri.toString() }) { file ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = palette.surfaceMuted,
+                                border = BorderStroke(1.dp, palette.cardBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        showRestorePicker = false
+                                        onRestoreBackupFile(file)
+                                    }
+                            ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(
+                                        text = file.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textPrimary
+                                    )
+                                    Text(
+                                        text = "${Formatters.dateTime(file.modifiedMs, false)} • ${(file.sizeBytes / 1024).coerceAtLeast(1)} KB",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showRestorePicker = false }) {
+                    Text("Close", color = palette.primaryAction, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    if (showClearOptions) {
+        AlertDialog(
+            onDismissRequest = { showClearOptions = false },
+            containerColor = palette.card,
+            title = {
+                Text("Clear Local Data", fontWeight = FontWeight.Bold, color = palette.textPrimary)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ClearOptionTile(
+                        title = "Clear Transaction History",
+                        subtitle = "Removes $transactionCount saved payments; keeps settings",
+                        onClick = {
+                            showClearOptions = false
+                            confirmClearTx = true
+                        }
+                    )
+                    ClearOptionTile(
+                        title = "Clear Alert Logs",
+                        subtitle = "Clears recent notification session logs",
+                        onClick = {
+                            showClearOptions = false
+                            confirmClearAlerts = true
+                        }
+                    )
+                    ClearOptionTile(
+                        title = "Reset App Completely",
+                        subtitle = "Erases all history, staff, custom apps, and settings",
+                        isDanger = true,
+                        onClick = {
+                            showClearOptions = false
+                            confirmResetAll = true
+                        }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showClearOptions = false }) {
+                    Text("Cancel", color = palette.textSecondary)
+                }
+            }
+        )
     }
 
     if (confirmClearTx) {
         ConfirmDialog(
             title = "Clear transaction history?",
-            message = "This permanently removes all $transactionCount stored payments from this device. Your settings remain intact.",
+            message = "This permanently removes all $transactionCount stored payments from this device.",
             confirmLabel = "Clear",
             onConfirm = onClearTransactionHistory,
             onDismiss = { confirmClearTx = false }
@@ -657,49 +499,39 @@ fun PrivacyScreen(
 
     if (confirmClearAlerts) {
         ConfirmDialog(
-            title = "Delete alert history?",
-            message = "Clears recent alert session logs and test timestamps without resetting your voice or shop settings.",
-            confirmLabel = "Delete",
+            title = "Clear alert logs?",
+            message = "Clears recent session alert timestamps without touching your saved payments.",
+            confirmLabel = "Clear",
             onConfirm = onClearAlertHistory,
             onDismiss = { confirmClearAlerts = false }
+        )
+    }
+
+    if (confirmResetAll) {
+        ConfirmDialog(
+            title = "Reset Sound Box India?",
+            message = "All local payments, custom apps, team list, and settings will be wiped.",
+            confirmLabel = "Reset All",
+            onConfirm = onResetApp,
+            onDismiss = { confirmResetAll = false }
         )
     }
 
     if (showPolicyDialog) {
         AlertDialog(
             onDismissRequest = { showPolicyDialog = false },
-            containerColor = CardWhite,
-            title = { Text("Privacy Policy", fontWeight = FontWeight.Bold, color = SlatePrimary) },
+            containerColor = palette.card,
+            title = { Text("Privacy Policy", fontWeight = FontWeight.Bold, color = palette.textPrimary) },
             text = {
                 Text(
-                    text = "Sound Box India operates 100% locally on your device. No login, bank credentials, or cloud accounts are used. Payment notifications are parsed in memory and stored locally with AES-256 Android Keystore encryption. Nothing is ever uploaded to any server.",
+                    text = "Sound Box India operates 100% locally on your device. No login, bank credentials, analytics SDKs, or cloud servers are used. Notification content is parsed in memory and stored locally using Android Keystore AES-256-GCM encryption.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = SlateSecondary
+                    color = palette.textSecondary
                 )
             },
             confirmButton = {
                 TextButton(onClick = { showPolicyDialog = false }) {
-                    Text("Got it", color = NavyDeep, fontWeight = FontWeight.Bold)
-                }
-            }
-        )
-    }
-
-    if (showTermsDialog) {
-        AlertDialog(
-            onDismissRequest = { showTermsDialog = false },
-            containerColor = CardWhite,
-            title = { Text("Terms of Use", fontWeight = FontWeight.Bold, color = SlatePrimary) },
-            text = {
-                Text(
-                    text = "Spoken alerts are generated from your phone's UPI app notifications for convenience only and are not bank-verified payment confirmations. Always confirm settlement inside your official bank or UPI app before handing over goods.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SlateSecondary
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showTermsDialog = false }) {
-                    Text("Close", color = NavyDeep, fontWeight = FontWeight.Bold)
+                    Text("Got it", color = palette.primaryAction, fontWeight = FontWeight.Bold)
                 }
             }
         )
@@ -707,305 +539,125 @@ fun PrivacyScreen(
 }
 
 @Composable
-private fun DangerPillButton(
-    label: String,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = DangerSoft,
-        border = BorderStroke(1.dp, DangerBorder),
+private fun IconBox(icon: ImageVector, tint: Color, bg: Color) {
+    Box(
         modifier = Modifier
+            .size(38.dp)
             .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .testTag(testTag)
+            .background(bg),
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = DangerRed,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-        )
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
     }
 }
 
 @Composable
-private fun PermissionStatusRow(
+private fun SecurityStatusLine(
     icon: ImageVector,
     title: String,
-    subtitle: String,
-    allowed: Boolean,
-    allowedLabel: String = "Allowed",
-    deniedLabel: String = "Not Given",
-    onClick: () -> Unit,
-    testTag: String
+    subtitle: String
 ) {
+    val palette = SoundboxTheme.colors
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp)
-            .testTag(testTag),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (allowed) EmeraldSoft else SurfaceMuted),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (allowed) EmeraldGreen else SlateSecondary,
-                modifier = Modifier.size(19.dp)
-            )
-        }
+        IconBox(icon = icon, tint = palette.emeraldBright, bg = palette.emeraldSoft)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = SlatePrimary
+                color = palette.textPrimary
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = SlateSecondary
+                color = palette.textSecondary
             )
         }
-        Spacer(Modifier.width(8.dp))
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = if (allowed) EmeraldSoft else SurfaceMuted,
-            border = BorderStroke(1.dp, if (allowed) EmeraldBorder else CardBorder)
-        ) {
-            Text(
-                text = if (allowed) allowedLabel else deniedLabel,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = if (allowed) EmeraldGreen else SlateSecondary,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-            )
-        }
+        Icon(
+            imageVector = Icons.Filled.CheckCircle,
+            contentDescription = "Active",
+            tint = palette.emeraldBright,
+            modifier = Modifier.size(22.dp)
+        )
     }
 }
 
 @Composable
-private fun AppUpdateCard(
-    updateState: UpdateState,
-    onCheck: () -> Unit,
-    onOpenReleasesPage: () -> Unit
-) {
-    GlassCard(contentPadding = 16.dp) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(EmeraldSoft),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.SystemUpdate,
-                    contentDescription = null,
-                    tint = EmeraldGreen,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = "Check for Updates / ऐप अपडेट चेक करें",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = SlatePrimary
-                )
-                Text(
-                    text = "Current version: v${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SlateSecondary
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = SurfaceMuted,
-                border = BorderStroke(1.dp, CardBorder)
-            ) {
-                Text(
-                    text = "v${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = NavyDeep,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        when (updateState) {
-            is UpdateState.Idle, is UpdateState.NotConfigured -> {
-                NeonButton(
-                    text = "Check for Update",
-                    onClick = onCheck,
-                    icon = Icons.Filled.Refresh,
-                    containerColor = NavyDeep,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("check_for_update_button")
-                )
-            }
-
-            is UpdateState.Checking -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    CircularProgressIndicator(
-                        color = RoyalBlue,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "Checking for the latest version...",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = SlateSecondary
-                    )
-                }
-            }
-
-            is UpdateState.UpToDate -> {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = EmeraldSoft,
-                    border = BorderStroke(1.dp, EmeraldBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = null,
-                            tint = EmeraldGreen,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "You are using the latest version of Sound Box India ✓",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = EmeraldGreen
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                NeonOutlineButton(
-                    text = "Check Again",
-                    onClick = onCheck,
-                    icon = Icons.Filled.Refresh,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            is UpdateState.Available -> {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = EmeraldSoft,
-                    border = BorderStroke(1.dp, EmeraldBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "New Update Available! (v${updateState.release.versionName})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = EmeraldGreen
-                        )
-                        if (updateState.release.notes.isNotBlank()) {
-                            Text(
-                                text = updateState.release.notes,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlatePrimary
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                SaffronButton(
-                    text = "Install update now",
-                    onClick = onOpenReleasesPage,
-                    icon = Icons.Filled.Download,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("download_install_update_button")
-                )
-            }
-
-            is UpdateState.Failed -> {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = DangerSoft,
-                    border = BorderStroke(1.dp, DangerBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = updateState.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = DangerRed,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                NeonOutlineButton(
-                    text = "Open Official Releases Page",
-                    onClick = onOpenReleasesPage,
-                    icon = Icons.Filled.Download,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun FooterLink(
-    text: String,
+private fun PrivacyActionRow(
     icon: ImageVector,
-    onClick: () -> Unit
+    iconTint: Color,
+    badgeBg: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    testTag: String
 ) {
+    val palette = SoundboxTheme.colors
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp)
+            .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(15.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = RoyalBlue
+        IconBox(icon = icon, tint = iconTint, bg = badgeBg)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = palette.textSecondary
         )
+    }
+}
+
+@Composable
+private fun ClearOptionTile(
+    title: String,
+    subtitle: String,
+    isDanger: Boolean = false,
+    onClick: () -> Unit
+) {
+    val palette = SoundboxTheme.colors
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (isDanger) palette.dangerSoft else palette.surfaceMuted,
+        border = BorderStroke(1.dp, if (isDanger) palette.dangerBorder else palette.cardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (isDanger) palette.danger else palette.textPrimary
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary
+            )
+        }
     }
 }

@@ -1,7 +1,6 @@
 package com.soundbox.india.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,24 +16,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,60 +51,56 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.soundbox.india.R
 import com.soundbox.india.core.common.Formatters
+import com.soundbox.india.core.model.AnnouncementStatus
 import com.soundbox.india.core.model.Transaction
+import com.soundbox.india.core.model.TransactionSource
+import com.soundbox.india.core.model.UiLanguage
 import com.soundbox.india.data.SavedLocalFile
 import com.soundbox.india.domain.Analytics
 import com.soundbox.india.ui.components.ConfirmDialog
+import com.soundbox.india.ui.components.CustomDateRangeDialog
 import com.soundbox.india.ui.components.GlassCard
 import com.soundbox.india.ui.components.SavedFilesSection
-import com.soundbox.india.ui.theme.CardBorder
-import com.soundbox.india.ui.theme.CardWhite
-import com.soundbox.india.ui.theme.DangerRed
-import com.soundbox.india.ui.theme.EmeraldGreen
-import com.soundbox.india.ui.theme.EmeraldSoft
-import com.soundbox.india.ui.theme.InfoBlueBg
-import com.soundbox.india.ui.theme.InfoBlueText
 import com.soundbox.india.ui.theme.NavyDeep
 import com.soundbox.india.ui.theme.NavyMid
-import com.soundbox.india.ui.theme.OffWhiteBg
 import com.soundbox.india.ui.theme.RoyalBlue
 import com.soundbox.india.ui.theme.SaffronOrange
-import com.soundbox.india.ui.theme.SlatePrimary
-import com.soundbox.india.ui.theme.SlateSecondary
-import com.soundbox.india.ui.theme.SurfaceMuted
+import com.soundbox.india.ui.theme.SoundboxTheme
 import java.math.BigDecimal
 
-private enum class HistoryRange(val label: String, val bannerTitle: String) {
-    TODAY("Today", "Today's Total Collection"),
-    WEEK("Last 7 Days", "7-Day Total Collection"),
-    MONTH("Last 30 Days", "30-Day Total Collection"),
-    ALL("All Time", "All-Time Collection")
+private enum class HistoryRange(val labelEn: String, val labelHi: String) {
+    ALL("All", "सभी"),
+    TODAY("Today", "आज"),
+    YESTERDAY("Yesterday", "कल"),
+    WEEK("This Week", "इस सप्ताह"),
+    MONTH("This Month", "इस माह"),
+    CUSTOM("Custom", "कस्टम")
 }
 
 private enum class HistoryChipFilter(val label: String) {
-    ALL("All"),
-    RECEIVED("Received"),
-    SOUND_PLAYED("Sound Played"),
-    GPAY("G Pay"),
+    ALL("All Apps"),
+    SPOKEN("Spoken"),
+    GPAY("Google Pay"),
     PHONEPE("PhonePe"),
-    PAYTM("Paytm")
+    PAYTM("Paytm"),
+    SMS("Bank SMS")
 }
 
 @Composable
 fun HistoryScreen(
     transactions: List<Transaction>,
     savedFiles: List<SavedLocalFile>,
+    uiLanguage: UiLanguage,
+    use24HourTime: Boolean,
+    onSelectTransaction: (Transaction) -> Unit,
     onDelete: (Long) -> Unit,
     onShareCsv: (String) -> Unit,
     onExportPdf: (periodLabel: String, List<Transaction>) -> Unit,
@@ -111,24 +108,41 @@ fun HistoryScreen(
     onBackupNow: () -> Unit,
     onRefreshSavedFiles: () -> Unit,
     onOpenSavedFile: (SavedLocalFile) -> Unit,
+    onRestoreBackupFile: (SavedLocalFile) -> Unit,
     onDeleteSavedFile: (SavedLocalFile) -> Unit,
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    onBack: (() -> Unit)? = null
 ) {
+    val palette = SoundboxTheme.colors
+    val isHindiUi = uiLanguage == UiLanguage.HINDI
+
     var query by remember { mutableStateOf("") }
-    var selectedRange by remember { mutableStateOf(HistoryRange.TODAY) }
+    var selectedRange by remember { mutableStateOf(HistoryRange.ALL) }
+    var customStartMs by remember { mutableStateOf<Long?>(null) }
+    var customEndMs by remember { mutableStateOf<Long?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
+
     var selectedChip by remember { mutableStateOf(HistoryChipFilter.ALL) }
-    var rangeMenuOpen by remember { mutableStateOf(false) }
     var exportMenuOpen by remember { mutableStateOf(false) }
     var sortDescending by remember { mutableStateOf(true) }
     var pendingDelete by remember { mutableStateOf<Transaction?>(null) }
 
-    val rangeTransactions = remember(transactions, selectedRange) {
+    val rangeTransactions = remember(transactions, selectedRange, customStartMs, customEndMs) {
         val now = System.currentTimeMillis()
         when (selectedRange) {
+            HistoryRange.ALL -> transactions
             HistoryRange.TODAY -> Analytics.inRange(transactions, Formatters.startOfDay(now), Formatters.endOfDay(now))
+            HistoryRange.YESTERDAY -> {
+                val yStart = Formatters.startOfDay(now) - Analytics.DAY_MS
+                Analytics.inRange(transactions, yStart, Formatters.endOfDay(yStart))
+            }
             HistoryRange.WEEK -> Analytics.inRange(transactions, Formatters.startOfDay(now) - 6 * Analytics.DAY_MS, Formatters.endOfDay(now))
             HistoryRange.MONTH -> Analytics.inRange(transactions, Formatters.startOfDay(now) - 29 * Analytics.DAY_MS, Formatters.endOfDay(now))
-            HistoryRange.ALL -> transactions
+            HistoryRange.CUSTOM -> {
+                val s = customStartMs
+                val e = customEndMs
+                if (s != null && e != null) Analytics.inRange(transactions, s, e) else transactions
+            }
         }
     }
 
@@ -137,432 +151,404 @@ fun HistoryScreen(
         val list = rangeTransactions.filter { tx ->
             val appLower = tx.upiApp.lowercase()
             val matchesChip = when (selectedChip) {
-                HistoryChipFilter.ALL, HistoryChipFilter.RECEIVED, HistoryChipFilter.SOUND_PLAYED -> true
+                HistoryChipFilter.ALL -> true
+                HistoryChipFilter.SPOKEN -> tx.announcementStatus == AnnouncementStatus.SPOKEN
                 HistoryChipFilter.GPAY -> appLower.contains("gpay") || appLower.contains("google")
                 HistoryChipFilter.PHONEPE -> appLower.contains("phonepe") || appLower.contains("phone pe")
                 HistoryChipFilter.PAYTM -> appLower.contains("paytm")
+                HistoryChipFilter.SMS -> tx.source == TransactionSource.SMS
             }
             val matchesQuery = q.isEmpty() ||
                 tx.payerName.lowercase().contains(q) ||
                 appLower.contains(q) ||
                 tx.transactionId.lowercase().contains(q) ||
+                (tx.referenceId?.lowercase()?.contains(q) == true) ||
                 tx.amount.toPlainString().contains(q)
             matchesChip && matchesQuery
         }
         if (sortDescending) list.sortedByDescending { it.timestamp } else list.sortedBy { it.timestamp }
     }
 
-    val bannerSummary = remember(rangeTransactions) { Analytics.summary(rangeTransactions) }
+    val summary = remember(filtered) { Analytics.summary(filtered) }
     val grouped = remember(filtered) { Analytics.groupByDay(filtered) }
 
-    LazyColumn(
+    val rangePeriodLabel = remember(selectedRange, customStartMs, customEndMs) {
+        if (selectedRange == HistoryRange.CUSTOM && customStartMs != null && customEndMs != null) {
+            "${Formatters.date(customStartMs!!)} - ${Formatters.date(customEndMs!!)}"
+        } else {
+            selectedRange.labelEn
+        }
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(OffWhiteBg),
-        contentPadding = PaddingValues(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .background(palette.background),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Top Header with Export (PDF / CSV)
-        item(key = "history_header") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
-                    .background(Brush.verticalGradient(listOf(NavyDeep, NavyMid)))
-                    .statusBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(11.dp),
-                            color = NavyDeep,
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                            modifier = Modifier.size(42.dp)
-                        ) {
-                            Image(
-                                painter = painterResource(R.drawable.ic_brand_logo),
-                                contentDescription = "Sound Box India icon",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "History",
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                            Text(
-                                text = "All UPI payments received on this device",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.78f)
-                            )
-                        }
-                    }
-                    Box {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color.White.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { exportMenuOpen = true }
-                                .testTag("history_export_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Download,
-                                    contentDescription = "Export history",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Export",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            }
-                        }
-
-                        DropdownMenu(
-                            expanded = exportMenuOpen,
-                            onDismissRequest = { exportMenuOpen = false },
-                            containerColor = CardWhite
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Download PDF Report", color = SlatePrimary, fontWeight = FontWeight.Medium) },
-                                onClick = {
-                                    exportMenuOpen = false
-                                    onExportPdf(selectedRange.label, filtered)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Share as CSV", color = SlatePrimary, fontWeight = FontWeight.Medium) },
-                                onClick = {
-                                    exportMenuOpen = false
-                                    onShareCsv(Analytics.csv(filtered))
-                                }
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("history_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Settings,
-                            contentDescription = "Open Settings",
-                            tint = Color.White
-                        )
-                    }
-                }
-            }
-        }
-
-        // Collection Summary Banner (Royal Blue Gradient)
-        item(key = "history_summary_banner") {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(18.dp),
-                shadowElevation = 4.dp,
-                color = Color.Transparent
-            ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 600.dp),
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Navy Top Header + Search Bar integrated cleanly (matching Payment History mockup)
+            item(key = "history_header") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(RoyalBlue, Color(0xFF1D4ED8), NavyDeep),
-                                start = Offset.Zero,
-                                end = Offset(900f, 450f)
-                            )
-                        )
-                        .padding(16.dp)
+                        .clip(RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp))
+                        .background(Brush.verticalGradient(listOf(NavyDeep, NavyMid)))
+                        .statusBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = selectedRange.bannerTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.88f)
-                        )
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (onBack != null) {
+                                IconButton(
+                                    onClick = onBack,
+                                    modifier = Modifier.testTag("history_back_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back",
+                                        tint = Color.White
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (isHindiUi) "पेमेंट इतिहास" else "Payment History",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(start = if (onBack == null) 4.dp else 0.dp)
+                            )
+                        }
+
                         Box {
                             Surface(
-                                shape = RoundedCornerShape(50),
-                                color = Color.White.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { rangeMenuOpen = true }
-                                    .testTag("history_date_selector")
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { exportMenuOpen = true }
+                                    .testTag("history_export_button")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = selectedRange.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
                                     Icon(
-                                        imageVector = Icons.Filled.KeyboardArrowDown,
-                                        contentDescription = "Select date range",
+                                        imageVector = Icons.Filled.Download,
+                                        contentDescription = "Export",
                                         tint = Color.White,
                                         modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Export",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
                                     )
                                 }
                             }
                             DropdownMenu(
-                                expanded = rangeMenuOpen,
-                                onDismissRequest = { rangeMenuOpen = false },
-                                containerColor = CardWhite
+                                expanded = exportMenuOpen,
+                                onDismissRequest = { exportMenuOpen = false },
+                                containerColor = palette.card
                             ) {
-                                HistoryRange.entries.forEach { range ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = range.label,
-                                                fontWeight = if (range == selectedRange) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (range == selectedRange) RoyalBlue else SlatePrimary
-                                            )
-                                        },
-                                        onClick = {
-                                            selectedRange = range
-                                            rangeMenuOpen = false
-                                        }
-                                    )
-                                }
+                                DropdownMenuItem(
+                                    text = { Text("Download PDF Report", color = palette.textPrimary) },
+                                    onClick = {
+                                        exportMenuOpen = false
+                                        onExportPdf(rangePeriodLabel, filtered)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Share as CSV", color = palette.textPrimary) },
+                                    onClick = {
+                                        exportMenuOpen = false
+                                        onShareCsv(Analytics.csv(filtered))
+                                    }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("history_settings_button")
+                        ) {
+                            Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = Color.White)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = {
+                                Text(
+                                    text = if (isHindiUi) "राशि, नाम या ID से खोजें..." else "Search by amount, ID...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.65f)
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Search, contentDescription = null, tint = Color.White.copy(alpha = 0.78f))
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = Color(0xFF1A3462),
+                                unfocusedContainerColor = Color(0xFF162D57),
+                                focusedBorderColor = palette.emeraldBright,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                cursorColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("history_search_input")
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (!sortDescending) palette.emerald else Color(0xFF162D57),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { sortDescending = !sortDescending }
+                                .testTag("history_filter_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.SwapVert,
+                                    contentDescription = "Sort order",
+                                    tint = Color.White
+                                )
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(8.dp))
+                    // Date Range Pills matching mockup
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(HistoryRange.entries, key = { it.name }) { range ->
+                            val selected = selectedRange == range
+                            val text = if (range == HistoryRange.CUSTOM && selected && customStartMs != null && customEndMs != null) {
+                                "${Formatters.date(customStartMs!!)} - ${Formatters.date(customEndMs!!)}"
+                            } else if (isHindiUi) range.labelHi else range.labelEn
 
-                    Text(
-                        text = Formatters.money(bannerSummary.total),
-                        style = MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) palette.emeraldBright else Color(0xFF1A3462),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        if (range == HistoryRange.CUSTOM) {
+                                            showDatePicker = true
+                                        } else {
+                                            selectedRange = range
+                                        }
+                                    }
+                                    .testTag("history_range_${range.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = text,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Two Summary Stat Cards matching Payment History mockup
+            item(key = "history_summary_cards") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    HistorySummaryTile(
+                        icon = Icons.Filled.CurrencyRupee,
+                        iconTint = RoyalBlue,
+                        badgeBg = palette.infoBg,
+                        value = Formatters.money(summary.total),
+                        label = if (isHindiUi) "कुल कलेक्शन" else "Total Collection",
+                        modifier = Modifier.weight(1f)
                     )
-
-                    Spacer(Modifier.height(14.dp))
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
-                    Spacer(Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        BannerStat("Total Transactions", "${bannerSummary.count}", Modifier.weight(1f))
-                        BannerStat("UPI Received", Formatters.money(bannerSummary.total), Modifier.weight(1f))
-                        BannerStat("Sound Played", "${bannerSummary.count}", Modifier.weight(1f))
-                    }
+                    HistorySummaryTile(
+                        icon = Icons.Filled.Check,
+                        iconTint = palette.emeraldBright,
+                        badgeBg = palette.emeraldSoft,
+                        value = "${summary.count}",
+                        label = if (isHindiUi) "कुल पेमेंट" else "Total Payments",
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
-        }
 
-        // Search & Filter Bar
-        item(key = "history_search_bar") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = {
-                        Text(
-                            "Search name, UPI ID or amount...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateSecondary
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(Icons.Filled.Search, contentDescription = null, tint = SlateSecondary)
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = CardWhite,
-                        unfocusedContainerColor = CardWhite,
-                        focusedBorderColor = RoyalBlue,
-                        unfocusedBorderColor = CardBorder
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("history_search_input")
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (!sortDescending) NavyDeep else CardWhite,
-                    border = BorderStroke(1.dp, if (!sortDescending) NavyDeep else CardBorder),
-                    shadowElevation = 1.dp,
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { sortDescending = !sortDescending }
-                        .testTag("history_filter_button")
+            // App & Status Filter Chips
+            item(key = "history_filter_chips") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.FilterList,
-                            contentDescription = "Toggle sort order",
-                            tint = if (!sortDescending) Color.White else NavyDeep
-                        )
-                    }
-                }
-            }
-        }
-
-        // Horizontal Filter Chips
-        item(key = "history_filter_chips") {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(HistoryChipFilter.entries, key = { it.name }) { chip ->
-                    val selected = selectedChip == chip
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (selected) NavyDeep else CardWhite,
-                        border = BorderStroke(1.dp, if (selected) NavyDeep else CardBorder),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable { selectedChip = chip }
-                            .testTag("history_chip_${chip.name.lowercase()}")
-                    ) {
-                        Text(
-                            text = chip.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) Color.White else SlatePrimary,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Grouped Transaction List or Zero-Data Empty State
-        if (filtered.isEmpty()) {
-            item(key = "history_empty_state") {
-                GlassCard(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    contentPadding = 24.dp
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
+                    items(HistoryChipFilter.entries, key = { it.name }) { chip ->
+                        val selected = selectedChip == chip
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) palette.primaryAction else palette.card,
+                            border = BorderStroke(1.dp, if (selected) palette.primaryAction else palette.cardBorder),
                             modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(InfoBlueBg),
-                            contentAlignment = Alignment.Center
+                                .clip(RoundedCornerShape(50))
+                                .clickable { selectedChip = chip }
+                                .testTag("history_chip_${chip.name.lowercase()}")
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
-                                contentDescription = null,
-                                tint = RoyalBlue,
-                                modifier = Modifier.size(28.dp)
+                            Text(
+                                text = chip.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) Color.White else palette.textPrimary,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                             )
                         }
-                        Text(
-                            text = "No payments recorded yet",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = SlatePrimary
-                        )
-                        Text(
-                            text = if (transactions.isEmpty()) {
-                                "Your real incoming UPI payments will automatically appear here grouped by date."
-                            } else {
-                                "No payments match your current search or filter."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateSecondary
-                        )
                     }
                 }
             }
-        } else {
-            grouped.forEach { (dayStart, dayItems) ->
-                val dayTotal = dayItems.fold(BigDecimal.ZERO) { acc, t -> acc + t.amount }
-                item(key = "header-$dayStart") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+
+            // Transaction List or Empty State
+            if (filtered.isEmpty()) {
+                item(key = "history_empty_state") {
+                    GlassCard(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        contentPadding = 24.dp
                     ) {
-                        Text(
-                            text = dayLabel(dayStart),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = SlateSecondary
-                        )
-                        Text(
-                            text = Formatters.money(dayTotal),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = EmeraldGreen
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.infoBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
+                                    contentDescription = null,
+                                    tint = palette.infoText,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                            Text(
+                                text = if (isHindiUi) "कोई पेमेंट रिकॉर्ड नहीं मिला" else "No payments recorded yet",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = if (transactions.isEmpty()) {
+                                    "Your real incoming UPI payments will automatically appear here grouped by date."
+                                } else {
+                                    "No payments match your current search or filter."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
+                            )
+                        }
+                    }
+                }
+            } else {
+                grouped.forEach { (dayStart, dayItems) ->
+                    val dayTotal = dayItems.fold(BigDecimal.ZERO) { acc, t -> acc + t.amount }
+                    item(key = "header-$dayStart") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = dayLabel(dayStart),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textSecondary
+                            )
+                            Text(
+                                text = Formatters.money(dayTotal),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.emerald
+                            )
+                        }
+                    }
+
+                    items(dayItems, key = { it.id }) { tx ->
+                        HistoryTransactionCard(
+                            transaction = tx,
+                            use24HourTime = use24HourTime,
+                            onClick = { onSelectTransaction(tx) },
+                            onReplay = { onReplay(tx) },
+                            onDelete = { pendingDelete = tx },
+                            modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
                 }
+            }
 
-                items(dayItems, key = { it.id }) { tx ->
-                    HistoryTransactionCard(
-                        transaction = tx,
-                        onReplay = { onReplay(tx) },
-                        onDelete = { pendingDelete = tx },
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
+            item(key = "history_saved_files") {
+                SavedFilesSection(
+                    files = savedFiles,
+                    use24HourTime = use24HourTime,
+                    onBackupNow = onBackupNow,
+                    onRefresh = onRefreshSavedFiles,
+                    onOpenFile = onOpenSavedFile,
+                    onRestoreFile = onRestoreBackupFile,
+                    onDeleteFile = onDeleteSavedFile,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
             }
         }
+    }
 
-        // Saved Local Files section (Documents/SoundBoxIndia/)
-        item(key = "history_saved_files") {
-            SavedFilesSection(
-                files = savedFiles,
-                onBackupNow = onBackupNow,
-                onRefresh = onRefreshSavedFiles,
-                onOpenFile = onOpenSavedFile,
-                onDeleteFile = onDeleteSavedFile,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-        }
+    if (showDatePicker) {
+        CustomDateRangeDialog(
+            onDismiss = { showDatePicker = false },
+            onRangeSelected = { startMs, endMs ->
+                customStartMs = startMs
+                customEndMs = endMs
+                selectedRange = HistoryRange.CUSTOM
+                showDatePicker = false
+            }
+        )
     }
 
     pendingDelete?.let { tx ->
@@ -577,53 +563,81 @@ fun HistoryScreen(
 }
 
 @Composable
-private fun BannerStat(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier, horizontalAlignment = Alignment.Start) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.74f),
-            maxLines = 1
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-            maxLines = 1
-        )
+private fun HistorySummaryTile(
+    icon: ImageVector,
+    iconTint: Color,
+    badgeBg: Color,
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    val palette = SoundboxTheme.colors
+    GlassCard(modifier = modifier, contentPadding = 14.dp) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textSecondary
+            )
+        }
     }
 }
 
 @Composable
 private fun HistoryTransactionCard(
     transaction: Transaction,
+    use24HourTime: Boolean,
+    onClick: () -> Unit,
     onReplay: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val displayName = transaction.payerName.ifBlank { "UPI Customer" }
-    val avatarColor = remember(displayName) { avatarColorFor(displayName) }
-    val initials = remember(displayName) {
-        displayName.split(Regex("\\s+")).filter { it.isNotBlank() }
-            .take(2).joinToString("") { it.take(1).uppercase() }.ifBlank { "UP" }
+    val palette = SoundboxTheme.colors
+    val displayName = transaction.payerName.takeIf {
+        it.isNotBlank() && !it.equals("Customer", ignoreCase = true)
     }
+    val appName = transaction.upiApp.ifBlank { "UPI" }
+    val avatarColor = remember(appName) { avatarColorFor(appName) }
+    val appInitial = remember(appName) { appName.take(1).uppercase() }
 
-    GlassCard(modifier = modifier, contentPadding = 14.dp) {
+    GlassCard(
+        modifier = modifier.testTag("history_tx_card_${transaction.id}"),
+        onClick = onClick,
+        contentPadding = 14.dp
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
                     .background(avatarColor.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = initials,
+                    text = appInitial,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = avatarColor
@@ -634,108 +648,69 @@ private fun HistoryTransactionCard(
 
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = displayName,
-                    style = MaterialTheme.typography.titleSmall,
+                    text = Formatters.money(transaction.amount),
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = SlatePrimary,
+                    color = palette.textPrimary
+                )
+                Text(
+                    text = if (displayName != null) "$appName • $displayName" else appName,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${transaction.upiApp.ifBlank { "UPI" }} • ${Formatters.time(transaction.timestamp)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SlateSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = "${dayLabel(Formatters.startOfDay(transaction.timestamp))}, ${Formatters.time(transaction.timestamp, use24HourTime)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textSecondary
                 )
             }
 
             Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "+ ${Formatters.money(transaction.amount)}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = EmeraldGreen
-                )
-                Row {
-                    IconButton(
-                        onClick = onReplay,
-                        modifier = Modifier.size(32.dp)
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = palette.emeraldSoft,
+                    border = BorderStroke(1.dp, palette.emeraldBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = palette.emeraldBright,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Success",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.emerald
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Row {
+                    IconButton(onClick = onReplay, modifier = Modifier.size(34.dp)) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = "Replay announcement",
-                            tint = RoyalBlue,
+                            contentDescription = "Replay voice",
+                            tint = palette.infoText,
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.size(32.dp)
-                    ) {
+                    IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
                         Icon(
                             imageVector = Icons.Filled.DeleteOutline,
-                            contentDescription = "Delete transaction",
-                            tint = DangerRed.copy(alpha = 0.8f),
+                            contentDescription = "Delete record",
+                            tint = palette.danger,
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = EmeraldSoft
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        tint = EmeraldGreen,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "Received",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = EmeraldGreen
-                    )
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = InfoBlueBg
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = null,
-                        tint = InfoBlueText,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "Sound Played",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = InfoBlueText
-                    )
                 }
             }
         }
@@ -743,7 +718,7 @@ private fun HistoryTransactionCard(
 }
 
 private fun avatarColorFor(seed: String): Color {
-    val palette = listOf(RoyalBlue, EmeraldGreen, SaffronOrange, NavyDeep, Color(0xFF7C3AED), Color(0xFF0284C7))
+    val palette = listOf(RoyalBlue, Color(0xFF078B59), SaffronOrange, NavyDeep, Color(0xFF7C3AED), Color(0xFF0284C7))
     return palette[(seed.hashCode() and 0x7FFFFFFF) % palette.size]
 }
 

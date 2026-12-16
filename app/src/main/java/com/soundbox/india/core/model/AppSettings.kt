@@ -1,15 +1,47 @@
 package com.soundbox.india.core.model
 
+enum class UiLanguage(val code: String, val label: String) {
+    ENGLISH("en", "English"),
+    HINDI("hi", "हिंदी");
+
+    companion object {
+        fun fromCode(code: String?): UiLanguage =
+            entries.firstOrNull { it.code == code } ?: ENGLISH
+    }
+}
+
+enum class AppLockTimeout(
+    val code: String,
+    val labelEn: String,
+    val labelHi: String,
+    val durationMs: Long
+) {
+    IMMEDIATE("immediate", "Immediately", "तुरंत", 0L),
+    THIRTY_SECONDS("30s", "After 30 sec", "30 सेकंड बाद", 30_000L),
+    ONE_MINUTE("1m", "After 1 min", "1 मिनट बाद", 60_000L),
+    FIVE_MINUTES("5m", "After 5 min", "5 मिनट बाद", 300_000L);
+
+    companion object {
+        fun fromCode(code: String?): AppLockTimeout =
+            entries.firstOrNull { it.code == code } ?: IMMEDIATE
+    }
+}
+
 data class AppSettings(
     val profileName: String = "",
     val language: Language = Language.HINDI,
+    val uiLanguage: UiLanguage = UiLanguage.ENGLISH,
     val theme: ThemeMode = ThemeMode.LIGHT,
+    val use24HourTime: Boolean = false,
     val muted: Boolean = false,
     val alertsEnabled: Boolean = true,
     val smsMode: Boolean = false,
+    val pauseOnCall: Boolean = true,
     val endingNote: String = "",
     val thankYouMessage: String = "",
     val onboardingComplete: Boolean = false,
+    val notificationPermissionAskedOnce: Boolean = false,
+    val smsPermissionAskedOnce: Boolean = false,
     /** Packages whose notifications are ignored even though they are supported. */
     val disabledApps: Set<String> = emptySet(),
     val speechRate: Float = DEFAULT_SPEECH_RATE,
@@ -34,7 +66,7 @@ data class AppSettings(
     val voiceName: String = "",
     /** Preferred announcement volume percentage (0..100). */
     val announcementVolume: Int = DEFAULT_VOLUME,
-    /** Auto-maxes STREAM_MUSIC + attaches 300% LoudnessEnhancer gain during announcements, then restores volume. */
+    /** Safe Loud Mode: raises STREAM_MUSIC within device limits + safe LoudnessEnhancer boost, then restores volume. */
     val ultraLoudMode: Boolean = true,
     /** Preferred TTS voice gender (Male / Female). */
     val voiceGender: VoiceGender = VoiceGender.FEMALE,
@@ -51,6 +83,7 @@ data class AppSettings(
     val personalisedExperience: Boolean = false,
     val deviceOnlyBackup: Boolean = true,
     val appLockEnabled: Boolean = false,
+    val appLockTimeout: AppLockTimeout = AppLockTimeout.IMMEDIATE,
     // --- Full-Screen Payment Received Pop-Up ---
     val fullScreenPopupEnabled: Boolean = true,
     val popupAutoDismiss: PopupAutoDismiss = PopupAutoDismiss.FIFTEEN_SECONDS

@@ -1,8 +1,11 @@
 package com.soundbox.india.data
 
 import com.soundbox.india.core.common.AppLog
+import com.soundbox.india.core.model.AnnouncementStatus
+import com.soundbox.india.core.model.PaymentType
 import com.soundbox.india.core.model.Transaction
 import com.soundbox.india.core.model.TransactionSource
+import com.soundbox.india.core.model.ValidationStatus
 import com.soundbox.india.core.security.SecretText
 import com.soundbox.india.data.db.TransactionDao
 import com.soundbox.india.data.db.TransactionEntity
@@ -55,6 +58,27 @@ class TransactionRepository(
     suspend fun add(transaction: Transaction): Boolean =
         insert(transaction) == TransactionInsertResult.INSERTED
 
+    /**
+     * Imports transactions decrypted from a local encrypted backup into Room without duplicating
+     * existing rows (enforced by the unique `transaction_id` index and `OnConflictStrategy.IGNORE`).
+     * Returns the count of newly added records.
+     */
+    suspend fun importBackup(items: List<Transaction>): Int = withContext(Dispatchers.IO) {
+        var added = 0
+        for (item in items) {
+            try {
+                if (dao.insert(item.toEntity()) != -1L) {
+                    added++
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                AppLog.warn("db", "Skipped invalid backup transaction row", t)
+            }
+        }
+        added
+    }
+
     suspend fun delete(id: Long) = withContext(Dispatchers.IO) {
         try {
             dao.delete(id)
@@ -84,7 +108,14 @@ internal fun TransactionEntity.toModel(): Transaction = Transaction(
     upiApp = upiApp,
     timestamp = timestamp,
     source = runCatching { TransactionSource.valueOf(source) }
-        .getOrDefault(TransactionSource.NOTIFICATION)
+        .getOrDefault(TransactionSource.NOTIFICATION),
+    referenceId = referenceId,
+    paymentType = runCatching { PaymentType.valueOf(paymentType) }
+        .getOrDefault(PaymentType.RECEIVED),
+    validationStatus = runCatching { ValidationStatus.valueOf(validationStatus) }
+        .getOrDefault(ValidationStatus.PARSED),
+    announcementStatus = runCatching { AnnouncementStatus.valueOf(announcementStatus) }
+        .getOrDefault(AnnouncementStatus.SPOKEN)
 )
 
 internal fun Transaction.toEntity(): TransactionEntity = TransactionEntity(
@@ -93,5 +124,9 @@ internal fun Transaction.toEntity(): TransactionEntity = TransactionEntity(
     payerName = SecretText(payerName),
     upiApp = upiApp,
     timestamp = timestamp,
-    source = source.name
+    source = source.name,
+    referenceId = referenceId,
+    paymentType = paymentType.name,
+    validationStatus = validationStatus.name,
+    announcementStatus = announcementStatus.name
 )

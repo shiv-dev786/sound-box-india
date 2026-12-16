@@ -8,8 +8,11 @@ import java.time.format.DateTimeFormatter
 object Formatters {
 
     private val dateFmt = DateTimeFormatter.ofPattern("dd MMM")
+    private val fullDateFmt = DateTimeFormatter.ofPattern("dd MMM yyyy")
     private val timeFmt = DateTimeFormatter.ofPattern("hh:mm a")
+    private val time24Fmt = DateTimeFormatter.ofPattern("HH:mm")
     private val dateTimeFmt = DateTimeFormatter.ofPattern("dd MMM, hh:mm a")
+    private val dateTime24Fmt = DateTimeFormatter.ofPattern("dd MMM, HH:mm")
     private val dayKeyFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd")
     private val weekdayFmt = DateTimeFormatter.ofPattern("EEE")
 
@@ -51,9 +54,17 @@ object Formatters {
 
     fun date(ts: Long): String = zoned(ts).format(dateFmt)
 
+    fun fullDate(ts: Long): String = zoned(ts).format(fullDateFmt)
+
     fun time(ts: Long): String = zoned(ts).format(timeFmt)
 
+    fun time(ts: Long, use24Hour: Boolean): String =
+        zoned(ts).format(if (use24Hour) time24Fmt else timeFmt)
+
     fun dateTime(ts: Long): String = zoned(ts).format(dateTimeFmt)
+
+    fun dateTime(ts: Long, use24Hour: Boolean): String =
+        zoned(ts).format(if (use24Hour) dateTime24Fmt else dateTimeFmt)
 
     fun dayKey(ts: Long): String = zoned(ts).format(dayKeyFmt)
 

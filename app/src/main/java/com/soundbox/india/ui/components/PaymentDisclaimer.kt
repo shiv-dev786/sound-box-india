@@ -16,18 +16,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.soundbox.india.R
-import com.soundbox.india.ui.theme.InfoBlueBg
-import com.soundbox.india.ui.theme.InfoBlueBorder
-import com.soundbox.india.ui.theme.InfoBlueText
-import com.soundbox.india.ui.theme.SlatePrimary
+import com.soundbox.india.ui.theme.SoundboxTheme
 
 @Composable
 fun PaymentVerificationDisclaimer(modifier: Modifier = Modifier) {
+    val palette = SoundboxTheme.colors
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = InfoBlueBg),
-        border = BorderStroke(1.dp, InfoBlueBorder)
+        colors = CardDefaults.cardColors(containerColor = palette.infoBg),
+        border = BorderStroke(1.dp, palette.infoBorder)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -37,17 +35,17 @@ fun PaymentVerificationDisclaimer(modifier: Modifier = Modifier) {
                 text = stringResource(R.string.disclaimer_title),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = InfoBlueText
+                color = palette.infoText
             )
             Text(
                 text = stringResource(R.string.disclaimer_en),
                 style = MaterialTheme.typography.bodySmall,
-                color = SlatePrimary
+                color = palette.textPrimary
             )
             Text(
                 text = stringResource(R.string.disclaimer_hi),
                 style = MaterialTheme.typography.bodySmall,
-                color = SlatePrimary
+                color = palette.textPrimary
             )
         }
     }

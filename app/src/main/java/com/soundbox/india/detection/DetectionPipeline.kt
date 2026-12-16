@@ -157,10 +157,12 @@ class DetectionPipeline(
             payer = parsed.payerName,
             appName = parsed.appName,
             referenceId = parsed.referenceId,
+            confidence = parsed.confidence,
             timestamp = postedAt,
             source = TransactionSource.NOTIFICATION,
             settingsSnapshot = current,
-            keyPrefix = packageName
+            keyPrefix = packageName,
+            rawTextDigest = sha256(combined)
         )
     }
 
@@ -177,10 +179,12 @@ class DetectionPipeline(
             payer = parsed.payerName,
             appName = parsed.appName,
             referenceId = parsed.referenceId,
+            confidence = parsed.confidence,
             timestamp = timestamp,
             source = TransactionSource.SMS,
             settingsSnapshot = current,
-            keyPrefix = "sms:${sender.uppercase()}"
+            keyPrefix = "sms:${sender.uppercase()}",
+            rawTextDigest = sha256(body)
         )
     }
 
@@ -189,14 +193,21 @@ class DetectionPipeline(
         payer: String,
         appName: String,
         referenceId: String?,
+        confidence: com.soundbox.india.parsing.Confidence,
         timestamp: Long,
         source: TransactionSource,
         settingsSnapshot: AppSettings,
-        keyPrefix: String
+        keyPrefix: String,
+        rawTextDigest: String
     ): Boolean = recordMutex.withLock {
         val normalizedAmount = amount.stripTrailingZeros().toPlainString()
-        val key = "$keyPrefix|$normalizedAmount|${payer.lowercase()}|${timestamp / 120_000L}"
-        if (!deduplicator.accept(key, timestamp)) {
+        val cleanRef = referenceId?.trim()?.lowercase()?.takeIf { it.length >= 8 }
+        val echoKey = if (cleanRef != null) {
+            "ref:$cleanRef"
+        } else {
+            "$keyPrefix|$normalizedAmount|${payer.lowercase()}|$rawTextDigest"
+        }
+        if (!deduplicator.acceptNotificationEcho(echoKey, timestamp)) {
             _lastEvent.value = "Duplicate ignored"
             return@withLock false
         }
@@ -209,14 +220,36 @@ class DetectionPipeline(
             return@withLock false
         }
 
+        // Exact UTR/Reference ID forms a permanent unique dedup hash; otherwise include exact
+        // notification postTime + raw text digest so catchUp() on the same notification deduplicates
+        // cleanly in Room while two distinct customers paying the same amount both record.
+        val dedupIdentity = if (cleanRef != null) {
+            "ref|$cleanRef"
+        } else {
+            "$keyPrefix|$normalizedAmount|${payer.lowercase()}|$timestamp|$rawTextDigest"
+        }
+
+        val willSpeak = !settingsSnapshot.muted && settingsSnapshot.merchantEnabled
         val transaction = Transaction(
             id = 0,
-            transactionId = sha256(key),
+            transactionId = sha256(dedupIdentity),
             amount = amount,
             payerName = payer,
             upiApp = appName,
             timestamp = timestamp,
-            source = source
+            source = source,
+            referenceId = referenceId,
+            paymentType = com.soundbox.india.core.model.PaymentType.RECEIVED,
+            validationStatus = if (confidence == com.soundbox.india.parsing.Confidence.HIGH) {
+                com.soundbox.india.core.model.ValidationStatus.HIGH_CONFIDENCE
+            } else {
+                com.soundbox.india.core.model.ValidationStatus.PARSED
+            },
+            announcementStatus = if (willSpeak) {
+                com.soundbox.india.core.model.AnnouncementStatus.SPOKEN
+            } else {
+                com.soundbox.india.core.model.AnnouncementStatus.MUTED
+            }
         )
         val insertResult = transactions.insert(transaction)
         if (insertResult == TransactionInsertResult.DUPLICATE) {
@@ -238,7 +271,6 @@ class DetectionPipeline(
             payerName = payer,
             timestampMs = timestamp
         )
-        val willSpeak = !settingsSnapshot.muted && settingsSnapshot.merchantEnabled
         announcements.enqueueText(announcementText, settingsSnapshot.language, amount)
 
         // Trigger Full-Screen Payment Pop-Up (strictly for real incoming payments when enabled).

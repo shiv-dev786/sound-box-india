@@ -35,7 +35,7 @@ object PdfReportGenerator {
         val displayShop = shopName.ifBlank { "Merchant Soundbox" }
         val document = PdfDocument()
         val pdfBytes = try {
-            val headerBg = Paint().apply { color = Color.parseColor("#0B1E40") }
+            val headerBg = Paint().apply { color = Color.parseColor("#0B1F43") }
             val titlePaint = Paint().apply {
                 color = Color.WHITE
                 textSize = 20f
@@ -54,35 +54,35 @@ object PdfReportGenerator {
                 isAntiAlias = true
             }
             val sectionPaint = Paint().apply {
-                color = Color.parseColor("#0B1E40")
+                color = Color.parseColor("#0B1F43")
                 textSize = 13f
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                 isAntiAlias = true
             }
             val totalValuePaint = Paint().apply {
-                color = Color.parseColor("#0B1E40")
+                color = Color.parseColor("#0B1F43")
                 textSize = 18f
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                 isAntiAlias = true
             }
             val bodyPaint = Paint().apply {
-                color = Color.parseColor("#0F172A")
+                color = Color.parseColor("#15233B")
                 textSize = 11f
                 isAntiAlias = true
             }
             val mutedPaint = Paint().apply {
-                color = Color.parseColor("#64748B")
+                color = Color.parseColor("#78869B")
                 textSize = 10f
                 isAntiAlias = true
             }
             val footerPagePaint = Paint().apply {
-                color = Color.parseColor("#64748B")
+                color = Color.parseColor("#78869B")
                 textSize = 10f
                 isAntiAlias = true
                 textAlign = Paint.Align.RIGHT
             }
             val amountPaint = Paint().apply {
-                color = Color.parseColor("#107C41")
+                color = Color.parseColor("#078B59")
                 textSize = 11f
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                 isAntiAlias = true
@@ -92,7 +92,7 @@ object PdfReportGenerator {
                 color = Color.parseColor("#E2E8F0")
                 strokeWidth = 1f
             }
-            val summaryBg = Paint().apply { color = Color.parseColor("#F4F7FB") }
+            val summaryBg = Paint().apply { color = Color.parseColor("#F3F6FC") }
 
             fun drawFooter(canvas: android.graphics.Canvas, pageNumber: Int) {
                 canvas.drawText(
@@ -203,7 +203,8 @@ object PdfReportGenerator {
             document.close()
         }
 
-        val baseName = "daily_report_${Formatters.dayKey(System.currentTimeMillis())}.pdf"
+        val periodSlug = periodTitle.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "report" }
+        val baseName = "${periodSlug}_${Formatters.dayKey(System.currentTimeMillis())}.pdf"
         try {
             // Persist AES-256-GCM encrypted archive in Documents/SoundBoxIndia/ (zero plaintext on shared disk)
             LocalStorageManager.savePdfBytes(context, pdfBytes, "$baseName.enc").getOrThrow()
