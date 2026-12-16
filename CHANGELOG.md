@@ -1,6 +1,12 @@
 # Changelog
 
-All releases keep `versionName = 1.0.0`. Distinguish them by `versionCode` and the Git tag.
+Distinguish every Sound Box India release by incrementing `versionCode` and `versionName` (`v<versionName>`).
+
+## v1.0.1 (versionCode 7)
+
+- Google Play Protect & release hardening: R8 minification (`isMinifyEnabled = true`), resource shrinking (`isShrinkResources = true`), stripped release `Log` calls, narrowed `<queries>` manifest declarations, and strict certificate verification.
+- Verified GitHub Auto-Update Center (`update.json` manifest, `Cache-Control: no-cache`, HTTPS-only allow-listed downloads, SHA-256 verification, package & signing certificate equality checks, and OS `PackageInstaller` user confirmation).
+- Hardened CI release pipeline (`JDK 21`, Android SDK 36 Robolectric verification, strict release-keystore enforcement, and automatic stale-asset cleanup).
 
 ## v1.0.0 (versionCode 6)
 

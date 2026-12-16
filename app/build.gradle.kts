@@ -60,8 +60,8 @@ android {
         applicationId = "com.soundbox.india"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.0.0"
+        versionCode = 7
+        versionName = "1.0.1"
 
         buildConfigField("String", "UPDATE_GITHUB_OWNER", "\"${updateRepoProperty("soundbox.update.githubOwner", "shiv-dev786")}\"")
         buildConfigField("String", "UPDATE_GITHUB_REPO", "\"${updateRepoProperty("soundbox.update.githubRepo", "sound-box-india")}\"")
