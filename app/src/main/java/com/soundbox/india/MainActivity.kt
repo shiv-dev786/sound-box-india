@@ -354,6 +354,7 @@ private fun SoundboxRoot(
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.refreshPermissions()
+                    viewModel.refreshUpdateInstallPermission()
                     fullScreenIntentAllowed = PaymentPopupNotifier.canUseFullScreenIntent(context)
                     screenLockAvailable = AppLockHelper.canAuthenticate(context)
                     permissionRefreshTick += 1
@@ -1311,9 +1312,14 @@ private fun MainScaffold(
                     composable("update") {
                         UpdateScreen(
                             state = updateState,
+                            installedVersion = viewModel.installedAppVersion(),
                             onBack = { navController.popBackStack() },
                             onCheck = { viewModel.checkForUpdates() },
+                            onDownloadUpdate = { viewModel.downloadUpdate() },
                             onInstallUpdate = { viewModel.installUpdateNow() },
+                            onOpenUnknownSourcesSettings = { viewModel.openUnknownSourcesSettings() },
+                            onRefreshInstallPermission = { viewModel.refreshUpdateInstallPermission() },
+                            onCancelDownload = { viewModel.cancelUpdateDownload() },
                             onOpenReleasesPage = { viewModel.openOfficialReleasesPage() },
                             onDismiss = { viewModel.dismissUpdate() }
                         )
@@ -1393,7 +1399,8 @@ private fun MainScaffold(
             availableUpdate = availableUpdate,
             onInstallNow = {
                 dismissedUpdateTag = availableUpdate.release.versionName
-                viewModel.installUpdateNow()
+                navController.navigate("update")
+                viewModel.downloadUpdate()
             },
             onLater = { dismissedUpdateTag = availableUpdate.release.versionName }
         )

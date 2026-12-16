@@ -58,6 +58,7 @@ class EndToEndPipelineAndQrStorageTest {
     fun setUp() {
         FakeAndroidKeyStore.install()
         app = ApplicationProvider.getApplicationContext()
+        runBlocking { (app as? com.soundbox.india.SoundboxApp)?.container?.startupMaintenanceJob?.join() }
         db = Room.inMemoryDatabaseBuilder(app, SoundboxDatabase::class.java)
             .allowMainThreadQueries()
             .build()

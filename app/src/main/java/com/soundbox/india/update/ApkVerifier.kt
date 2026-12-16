@@ -4,22 +4,73 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.content.pm.PackageInfoCompat
+import com.soundbox.india.BuildConfig
 import java.io.File
 import java.security.MessageDigest
 
 /**
- * APK authenticity checks that run *before* the installer is offered:
- *  - SHA-256 of the downloaded file when published in release metadata,
- *  - package name and versionCode against the release metadata & installed app,
- *  - signing certificate against the installed app's certificate.
+ * Mandatory pre-install APK authenticity checks:
+ *  1. Non-empty file existence check
+ *  2. SHA-256 digest verification against release metadata (never skipped)
+ *  3. APK `packageName == context.packageName` (`com.soundbox.india`)
+ *  4. APK `longVersionCode > installedVersionCode` (prevents downgrades)
+ *  5. APK signing certificate SHA-256 matches installed app's signing certificate(s)
  */
 object ApkVerifier {
 
     data class ApkInfo(
         val packageName: String,
         val versionCode: Long,
-        val signerSha256: String
+        val versionName: String,
+        val signerSha256: String,
+        val fileSha256: String
     )
+
+    data class ParsedPackageMetadata(
+        val packageName: String,
+        val versionCode: Long,
+        val versionName: String,
+        val signerSha256Set: Set<String>
+    )
+
+    interface PackageInspector {
+        fun inspectInstalled(context: Context): ParsedPackageMetadata?
+        fun inspectArchive(context: Context, apk: File): ParsedPackageMetadata?
+    }
+
+    object AndroidPackageInspector : PackageInspector {
+        override fun inspectInstalled(context: Context): ParsedPackageMetadata? = runCatching {
+            val info = installedPackage(context, context.packageName) ?: return@runCatching null
+            toParsedMetadata(info, fallbackVersionName = BuildConfig.VERSION_NAME)
+        }.getOrNull()
+
+        override fun inspectArchive(context: Context, apk: File): ParsedPackageMetadata? = runCatching {
+            val info = archiveInfo(context, apk.absolutePath) ?: return@runCatching null
+            toParsedMetadata(info, fallbackVersionName = "")
+        }.getOrNull()
+
+        private fun toParsedMetadata(info: PackageInfo, fallbackVersionName: String): ParsedPackageMetadata {
+            val signers = extractSignerDigests(info)
+            return ParsedPackageMetadata(
+                packageName = info.packageName.orEmpty(),
+                versionCode = PackageInfoCompat.getLongVersionCode(info),
+                versionName = info.versionName.orEmpty().ifBlank { fallbackVersionName },
+                signerSha256Set = signers
+            )
+        }
+    }
+
+    fun installedAppVersion(
+        context: Context,
+        inspector: PackageInspector = AndroidPackageInspector
+    ): InstalledAppVersion {
+        val installed = inspector.inspectInstalled(context)
+        return InstalledAppVersion(
+            versionName = installed?.versionName?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME,
+            versionCode = installed?.versionCode?.takeIf { it > 0L } ?: BuildConfig.VERSION_CODE.toLong()
+        )
+    }
 
     fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -34,61 +85,113 @@ object ApkVerifier {
         return digest.digest().toHex()
     }
 
-    fun installedSignerSha256(context: Context): String? = runCatching {
-        val info = installedPackage(context, context.packageName) ?: return@runCatching null
-        firstSignerBytes(info)?.sha256Hex()
-    }.getOrNull()
+    fun installedSignerSha256(
+        context: Context,
+        inspector: PackageInspector = AndroidPackageInspector
+    ): String? = inspector.inspectInstalled(context)?.signerSha256Set?.firstOrNull()
 
-    fun verify(context: Context, apk: File, release: ReleaseInfo): Result<ApkInfo> = runCatching {
+    fun verify(
+        context: Context,
+        apk: File,
+        release: ReleaseInfo,
+        inspector: PackageInspector = AndroidPackageInspector
+    ): Result<ApkInfo> = runCatching {
         if (!apk.isFile || apk.length() <= 0L) {
-            throw UpdateException("The downloaded update file is missing or incomplete.")
-        }
-        if (!release.sha256.isNullOrBlank()) {
-            val actualHash = sha256(apk)
-            if (!actualHash.equals(release.sha256, ignoreCase = true)) {
-                throw UpdateException("The downloaded APK checksum did not match the release.")
-            }
-        }
-        val archive = archiveInfo(context, apk.absolutePath)
-            ?: throw UpdateException("The downloaded file is not a valid APK.")
-        if (archive.packageName != context.packageName) {
-            throw UpdateException("The downloaded APK belongs to a different app.")
-        }
-        val versionCode = packageVersionCode(archive)
-        if (release.versionCode > 0 && versionCode != release.versionCode.toLong()) {
-            throw UpdateException("The downloaded APK version does not match the release metadata.")
-        }
-        val installedCode = installedPackage(context, context.packageName)?.let(::packageVersionCode) ?: 0L
-        if (versionCode < installedCode) {
-            throw UpdateException("The downloaded APK is older than the installed version.")
-        }
-        val apkSigner = firstSignerBytes(archive)?.sha256Hex()
-            ?: throw UpdateException("The downloaded APK is not signed.")
-        val trusted = installedSignerSha256(context)
-        if (trusted != null && !apkSigner.equals(trusted, ignoreCase = true)) {
             throw UpdateException(
-                "This update was signed with a different certificate than the installed app. " +
-                    "Use the official release signed with the same key or reinstall cleanly."
+                "डाउनलोड की गई अपडेट फ़ाइल मौजूद नहीं है या अधूरी है।",
+                UpdateFailureKind.VERIFICATION_FAILED
             )
         }
-        ApkInfo(archive.packageName, versionCode, apkSigner)
+
+        val expectedSha = UpdateLogic.normalizeSha256(release.sha256)
+            ?: throw UpdateException(
+                "रिलीज़ में SHA-256 सुरक्षा जांच (Checksum) उपलब्ध नहीं है। सुरक्षा कारणों से इंस्टॉल रोका गया।",
+                UpdateFailureKind.VERIFICATION_FAILED
+            )
+
+        val actualHash = sha256(apk)
+        if (!actualHash.equals(expectedSha, ignoreCase = true)) {
+            throw UpdateException(
+                "डाउनलोड किए गए APK का SHA-256 चेकसम मेल नहीं खाया। फ़ाइल बदली या अधूरी हो सकती है।",
+                UpdateFailureKind.VERIFICATION_FAILED
+            )
+        }
+
+        val archive = inspector.inspectArchive(context, apk)
+            ?: throw UpdateException(
+                "डाउनलोड की गई फ़ाइल एक मान्य Android APK नहीं है।",
+                UpdateFailureKind.VERIFICATION_FAILED
+            )
+
+        if (archive.packageName != context.packageName) {
+            throw UpdateException(
+                "पैकेज नाम मेल नहीं खाया (${archive.packageName}) — यह APK Sound Box India का नहीं है।",
+                UpdateFailureKind.VERIFICATION_FAILED
+            )
+        }
+
+        val installed = inspector.inspectInstalled(context)
+        val installedCode = installed?.versionCode ?: BuildConfig.VERSION_CODE.toLong()
+        if (release.versionCode > 0L && archive.versionCode != release.versionCode) {
+            throw UpdateException(
+                "APK वर्ज़न कोड (${archive.versionCode}) रिलीज़ मेटाडेटा (${release.versionCode}) से मेल नहीं खाता।",
+                UpdateFailureKind.VERIFICATION_FAILED
+            )
+        }
+        if (archive.versionCode <= installedCode) {
+            throw UpdateException(
+                "डाउनलोड किया गया APK (build ${archive.versionCode}) मौजूदा इंस्टॉल वर्ज़न (build $installedCode) से नया नहीं है। डाउनग्रेड अनुमत नहीं है।",
+                UpdateFailureKind.VERIFICATION_FAILED
+            )
+        }
+
+        val apkSigners = archive.signerSha256Set
+        if (apkSigners.isEmpty()) {
+            throw UpdateException(
+                "डाउनलोड किया गया APK डिजिटल रूप से हस्ताक्षरित (Signed) नहीं है।",
+                UpdateFailureKind.SIGNATURE_MISMATCH
+            )
+        }
+
+        val trustedSigners = installed?.signerSha256Set.orEmpty()
+        if (trustedSigners.isEmpty()) {
+            throw UpdateException(
+                "मौजूदा इंस्टॉल ऐप का साइनिंग सर्टिफिकेट सत्यापित नहीं हो सका।",
+                UpdateFailureKind.SIGNATURE_MISMATCH
+            )
+        }
+
+        val matchingSigner = apkSigners.firstOrNull { apkSig ->
+            trustedSigners.any { trustedSig -> trustedSig.equals(apkSig, ignoreCase = true) }
+        } ?: throw UpdateException(
+            "साइनिंग सर्टिफिकेट मेल नहीं खाया! यह APK किसी अलग कुंजी (Keystore) से साइन किया गया है और इसे मौजूदा डेटा के साथ अपडेट नहीं किया जा सकता।",
+            UpdateFailureKind.SIGNATURE_MISMATCH
+        )
+
+        ApkInfo(
+            packageName = archive.packageName,
+            versionCode = archive.versionCode,
+            versionName = archive.versionName.ifBlank { release.versionName },
+            signerSha256 = matchingSigner,
+            fileSha256 = actualHash
+        )
     }
 
-    private fun packageVersionCode(info: PackageInfo): Long =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.longVersionCode
+    private fun extractSignerDigests(info: PackageInfo): Set<String> {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo
+            val contents = signingInfo?.apkContentsSigners?.toList().orEmpty()
+            val history = signingInfo?.signingCertificateHistory?.toList().orEmpty()
+            (contents + history).distinct()
         } else {
             @Suppress("DEPRECATION")
-            info.versionCode.toLong()
+            info.signatures?.toList().orEmpty()
         }
-
-    private fun firstSignerBytes(info: PackageInfo): ByteArray? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
-        } else {
-            @Suppress("DEPRECATION")
-            info.signatures?.firstOrNull()?.toByteArray()
-        }
+        return signatures
+            .map { it.toByteArray().sha256Hex() }
+            .filter { it.isNotBlank() }
+            .toSet()
+    }
 
     private fun installedPackage(context: Context, packageName: String): PackageInfo? =
         when {

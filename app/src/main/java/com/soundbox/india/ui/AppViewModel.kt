@@ -538,11 +538,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         container.detection.refreshCustomApps()
     }
 
+    fun installedAppVersion() = container.updates.installedVersion()
+
     fun checkForUpdates() = container.updates.check()
+
+    fun downloadUpdate() = container.updates.downloadUpdate()
 
     fun installUpdateNow() = container.updates.installUpdateNow()
 
+    fun refreshUpdateInstallPermission() = container.updates.refreshInstallPermission()
+
+    fun openUnknownSourcesSettings() = container.updates.openUnknownSourcesSettings()
+
     fun openOfficialReleasesPage() = container.updates.openOfficialReleasesPage()
+
+    fun cancelUpdateDownload() = container.updates.cancelActiveDownloadOrDismiss()
 
     fun dismissUpdate() = container.updates.dismiss()
 

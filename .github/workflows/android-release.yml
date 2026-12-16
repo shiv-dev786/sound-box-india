@@ -271,7 +271,7 @@ jobs:
               echo "::error::Release APK versionName does not match ${{ steps.meta.outputs.version_name }}"
               exit 1
             fi
-            for FORBIDDEN in REQUEST_INSTALL_PACKAGES READ_SMS RECEIVE_SMS QUERY_ALL_PACKAGES MANAGE_EXTERNAL_STORAGE USE_FULL_SCREEN_INTENT FOREGROUND_SERVICE_SPECIAL_USE; do
+            for FORBIDDEN in READ_SMS RECEIVE_SMS QUERY_ALL_PACKAGES MANAGE_EXTERNAL_STORAGE USE_FULL_SCREEN_INTENT FOREGROUND_SERVICE_SPECIAL_USE; do
               if printf '%s\n' "$BADGING" | grep -q "$FORBIDDEN"; then
                 echo "::error::Forbidden Play Protect-flagged permission found in APK manifest: $FORBIDDEN"
                 exit 1
@@ -280,10 +280,29 @@ jobs:
           fi
 
           (cd dist && sha256sum "${{ steps.meta.outputs.apk_name }}" > "${{ steps.meta.outputs.apk_name }}.sha256")
+          APK_SHA256=$(awk '{print tolower($1); exit}' "$SHA_TARGET")
+          APK_URL="https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/${{ steps.meta.outputs.apk_name }}"
+          MANIFEST_TARGET="dist/update.json"
+          python3 - "$MANIFEST_TARGET" "${{ steps.meta.outputs.version_name }}" "${{ steps.meta.outputs.version_code }}" "$APK_URL" "$APK_SHA256" << 'PY'
+import json, sys
+out_path, ver_name, ver_code, apk_url, sha256 = sys.argv[1:6]
+manifest = {
+    "versionName": ver_name,
+    "versionCode": int(ver_code),
+    "apkUrl": apk_url,
+    "sha256": sha256,
+    "releaseNotes": "Instant UPI payment voice alerts, Payment Received pop-up, local encrypted backups, and verified GitHub updates.",
+    "mandatory": False,
+}
+with open(out_path, "w", encoding="utf-8") as fh:
+    json.dump(manifest, fh, indent=2)
+    fh.write("\n")
+PY
           echo "Prepared APK (${SIGNING_MODE} mode): ${APK_SOURCE} -> ${APK_TARGET}"
-          ls -lh "$APK_TARGET" "$SHA_TARGET"
+          ls -lh "$APK_TARGET" "$SHA_TARGET" "$MANIFEST_TARGET"
           echo "apk_path=${APK_TARGET}" >> "$GITHUB_OUTPUT"
           echo "sha_path=${SHA_TARGET}" >> "$GITHUB_OUTPUT"
+          echo "manifest_path=${MANIFEST_TARGET}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v7
@@ -292,6 +311,7 @@ jobs:
           path: |
             ${{ steps.apk.outputs.apk_path }}
             ${{ steps.apk.outputs.sha_path }}
+            ${{ steps.apk.outputs.manifest_path }}
           retention-days: 30
 
       - name: Publish GitHub Release
@@ -327,7 +347,7 @@ jobs:
             - Universal NPCI-compliant UPI QR generator and printable high-resolution shop standee
             - 100% offline local storage in `Documents/SoundBoxIndia/` with Android Keystore AES-256-GCM encryption
             - Optional native phone screen lock (Fingerprint, Face Unlock, or Device PIN)
-            - Clean Settings screen, notification-based Bank SMS backup (zero SMS permissions), and Play Protect-safe signing
+            - Clean Settings screen, notification-based Bank SMS backup (zero SMS permissions), and verified GitHub auto-updates (`update.json` + SHA-256)
 
             <p align="center">
               <img src="https://raw.githubusercontent.com/${{ github.repository }}/main/assets/screenshots/home_dashboard.png" alt="Home Dashboard" width="140" />
@@ -337,11 +357,12 @@ jobs:
               <img src="https://raw.githubusercontent.com/${{ github.repository }}/main/assets/screenshots/privacy_security.png" alt="Privacy and Security" width="140" />
             </p>
 
-            **Download:** Tap **`${{ steps.meta.outputs.apk_name }}`** below to install or upgrade on Android 8.0+.
+            **Download:** Tap **`${{ steps.meta.outputs.apk_name }}`** below or update inside **Settings -> About Sound Box India -> Check for Updates** (`update.json` + SHA-256 verified).
             **Note:** If upgrading from an older test/debug build with a different signing certificate shows "App not installed", uninstall the older version once before installing this release.
           files: |
             ${{ steps.apk.outputs.apk_path }}
             ${{ steps.apk.outputs.sha_path }}
+            ${{ steps.apk.outputs.manifest_path }}
 
       - name: Clean up temporary signing files
         if: always()

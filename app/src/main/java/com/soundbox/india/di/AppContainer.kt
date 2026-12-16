@@ -106,6 +106,8 @@ class AppContainer(context: Context) {
         scope = appScope
     )
 
+    internal val startupMaintenanceJob: kotlinx.coroutines.Job
+
     init {
         appScope.launch {
             tts.initStatus.collect { status ->
@@ -117,7 +119,7 @@ class AppContainer(context: Context) {
             }
         }
 
-        appScope.launch {
+        startupMaintenanceJob = appScope.launch {
             val keystoreOk = withContext(Dispatchers.IO) { SecretBox.isKeystoreReady() }
             if (!keystoreOk) {
                 addStartupWarning(

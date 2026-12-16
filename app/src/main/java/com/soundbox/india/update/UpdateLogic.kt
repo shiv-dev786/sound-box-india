@@ -1,10 +1,12 @@
 package com.soundbox.india.update
 
+import org.json.JSONObject
+import java.net.URI
 import java.util.Locale
 
 /**
- * Pure, JVM-testable rules for the updater. Keeping URL/checksum/version parsing here means the
- * security-critical decisions are covered by unit tests without an Android device.
+ * Pure, JVM-testable rules for the updater. Keeping URL/checksum/version/manifest parsing here
+ * allows all security-critical decisions to be thoroughly covered by unit tests.
  */
 object UpdateLogic {
 
@@ -13,7 +15,8 @@ object UpdateLogic {
         "api.github.com",
         "github.com",
         "objects.githubusercontent.com",
-        "release-assets.githubusercontent.com"
+        "release-assets.githubusercontent.com",
+        "github-releases.githubusercontent.com"
     )
 
     private val TAG_VERSION_CODE = Regex("""[-+_](\d{1,9})$""")
@@ -25,6 +28,8 @@ object UpdateLogic {
     private val HASH_LINE_REGEX = Regex("""(?im)^.*(?:sha-?256|versionCode)\s*[:=].*$""")
 
     fun isNewer(latest: Int, installed: Int): Boolean = latest > installed
+
+    fun isNewer(latest: Long, installed: Long): Boolean = latest > installed
 
     /**
      * Compares semantic version strings such as `"1.0.4"` vs `"1.0.3"` (tolerant of leading `v`
@@ -44,20 +49,31 @@ object UpdateLogic {
     }
 
     /**
-     * Authoritative update comparison: when the remote release declares a positive Android
-     * `versionCode`, compare `versionCode` strictly so Android never attempts a downgrade.
-     * Fall back to semantic version comparison only when no `versionCode` is present.
+     * Authoritative update comparison: compares `versionCode` strictly numerically so Android
+     * never attempts a downgrade or relies on alphabetical `versionName` ordering.
      */
+    fun isReleaseNewer(
+        latestCode: Long,
+        latestName: String,
+        installedCode: Long,
+        installedName: String
+    ): Boolean = if (latestCode > 0L) {
+        isNewer(latestCode, installedCode)
+    } else {
+        isSemverNewer(latestName, installedName)
+    }
+
     fun isReleaseNewer(
         latestCode: Int,
         latestName: String,
         installedCode: Int,
         installedName: String
-    ): Boolean = if (latestCode > 0) {
-        isNewer(latestCode, installedCode)
-    } else {
-        isSemverNewer(latestName, installedName)
-    }
+    ): Boolean = isReleaseNewer(
+        latestCode = latestCode.toLong(),
+        latestName = latestName,
+        installedCode = installedCode.toLong(),
+        installedName = installedName
+    )
 
     private fun parseSemverParts(raw: String): List<Int> {
         val clean = raw.trim().removePrefix("v").removePrefix("V")
@@ -69,13 +85,11 @@ object UpdateLogic {
     }
 
     /**
-     * Only HTTPS on an allow-listed host, no embedded credentials and no non-standard port.
-     * Redirect hops are validated with the same rule, so a GitHub redirect can never downgrade
-     * the updater to plaintext or to an unrelated host.
+     * Only HTTPS on an allow-listed GitHub host, no embedded credentials, no non-standard port.
      */
     fun isAllowedHttpsUrl(raw: String?): Boolean {
         if (raw.isNullOrBlank()) return false
-        val uri = runCatching { java.net.URI(raw.trim()) }.getOrNull() ?: return false
+        val uri = runCatching { URI(raw.trim()) }.getOrNull() ?: return false
         if (!uri.scheme.equals("https", ignoreCase = true)) return false
         if (uri.userInfo != null) return false
         if (uri.port != -1 && uri.port != 443) return false
@@ -84,10 +98,49 @@ object UpdateLogic {
     }
 
     /**
-     * Resolves the direct HTTPS APK download URL for the "Install update now" browser action,
-     * falling back cleanly to the release page URL or official releases URL if no direct `.apk`
-     * asset URL is present or allow-listed.
+     * Ensures the download URL points to an `.apk` file (never a `.zip` or source tarball).
      */
+    fun isApkAssetUrl(
+        raw: String?,
+        urlValidator: (String?) -> Boolean = ::isAllowedHttpsUrl
+    ): Boolean {
+        if (!urlValidator(raw)) return false
+        val path = runCatching { URI(raw!!.trim()).path.orEmpty() }.getOrDefault("")
+        if (!path.endsWith(".apk", ignoreCase = true)) return false
+        val lower = path.lowercase(Locale.ROOT)
+        if ("/archive/" in lower || "/zipball/" in lower || "/tarball/" in lower) return false
+        return true
+    }
+
+    /**
+     * Validates and parses an `update.json` manifest published in a GitHub release.
+     * Required keys: `versionName`, `versionCode` (> 0), `apkUrl` (valid `.apk` URL),
+     * `sha256` (64-char hex). Optional keys: `releaseNotes`, `mandatory`.
+     */
+    fun parseUpdateManifest(
+        rawJson: String,
+        urlValidator: (String?) -> Boolean = ::isAllowedHttpsUrl
+    ): UpdateManifest? {
+        val json = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+        val versionName = json.optString("versionName").trim()
+        val versionCode = json.optLong("versionCode", -1L)
+        val apkUrl = json.optString("apkUrl").trim()
+        val sha256 = normalizeSha256(json.optString("sha256"))
+        if (versionName.isBlank() || versionCode <= 0L) return null
+        if (!isApkAssetUrl(apkUrl, urlValidator)) return null
+        if (sha256 == null) return null
+        val notes = sanitizeReleaseNotes(json.optString("releaseNotes"))
+        val mandatory = json.optBoolean("mandatory", false)
+        return UpdateManifest(
+            versionName = versionName.take(32),
+            versionCode = versionCode,
+            apkUrl = apkUrl,
+            sha256 = sha256,
+            releaseNotes = notes,
+            mandatory = mandatory
+        )
+    }
+
     fun resolveApkDownloadUrl(
         apkUrl: String?,
         releasePageUrl: String?,
@@ -99,16 +152,15 @@ object UpdateLogic {
         return ApkInstaller.OFFICIAL_RELEASES_URL
     }
 
-    /**
-     * The release must declare its Android versionCode. Preferred tag shape: `v1.0-2`
-     * (versionName-versionCode). A `versionCode: 2` line in the release body is also accepted.
-     */
-    fun parseVersionCode(tag: String?, body: String?): Int? {
+    fun parseVersionCode(tag: String?, body: String?): Int? =
+        parseVersionCodeLong(tag, body)?.toInt()
+
+    fun parseVersionCodeLong(tag: String?, body: String?): Long? {
         TAG_VERSION_CODE.find(tag?.trim().orEmpty())
-            ?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }
+            ?.groupValues?.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0L }
             ?.let { return it }
         BODY_VERSION_CODE.find(body.orEmpty())
-            ?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }
+            ?.groupValues?.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0L }
             ?.let { return it }
         return null
     }
@@ -117,6 +169,7 @@ object UpdateLogic {
     fun releaseVersionName(tag: String?, releaseName: String?, fallback: String): String {
         val fromTag = tag?.trim().orEmpty()
             .removePrefix("v")
+            .removePrefix("V")
             .replace(TAG_VERSION_CODE, "")
             .trim()
         return fromTag.ifBlank { releaseName?.trim().orEmpty() }
@@ -163,6 +216,6 @@ object UpdateLogic {
             value /= 1024
             unit++
         }
-        return if (unit == 0) "${bytes} B" else String.format(Locale.US, "%.1f %s", value, units[unit])
+        return if (unit == 0) "$bytes B" else String.format(Locale.US, "%.1f %s", value, units[unit])
     }
 }

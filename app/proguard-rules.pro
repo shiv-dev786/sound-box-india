@@ -11,6 +11,16 @@
 -keep public class com.soundbox.india.detection.PaymentNotificationListener { *; }
 -keep public class com.soundbox.india.detection.PaymentMonitorService { *; }
 -keep public class com.soundbox.india.detection.BootReceiver { *; }
+-keep public class com.soundbox.india.update.UpdateInstallResultReceiver { *; }
+
+# Strip verbose debug logs in release builds
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+    public static int w(...);
+}
 
 # ViewModel & AndroidViewModel constructors
 -keepclassmembers class * extends androidx.lifecycle.AndroidViewModel {
@@ -41,6 +51,8 @@
 -dontwarn androidx.datastore.**
 -dontwarn androidx.biometric.**
 -dontwarn com.google.zxing.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
 -keepclassmembers class androidx.biometric.** { *; }
 -keep class com.google.zxing.EncodeHintType { *; }
 -keep class com.google.zxing.BarcodeFormat { *; }

@@ -3,6 +3,7 @@ package com.soundbox.india.ui.components
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,7 +42,9 @@ fun InstalledAppPicker(
     val palette = SoundboxTheme.colors
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
-    val apps = remember { loadLaunchableApps(context) }
+    var manualPackage by remember { mutableStateOf("") }
+    var manualLabel by remember { mutableStateOf("") }
+    val apps = remember { loadUpiApps(context) }
     val filtered = remember(apps, query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) apps else apps.filter {
@@ -60,13 +63,13 @@ fun InstalledAppPicker(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Search installed apps") },
+                    placeholder = { Text("Search installed UPI apps") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
-                LazyColumn(modifier = Modifier.heightIn(max = 340.dp)) {
+                LazyColumn(modifier = Modifier.heightIn(max = 240.dp)) {
                     items(filtered, key = { it.packageName }) { app ->
                         Row(
                             modifier = Modifier
@@ -92,17 +95,56 @@ fun InstalledAppPicker(
                         }
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Or enter bank/merchant app details manually:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textSecondary
+                )
+                Spacer(Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = manualLabel,
+                    onValueChange = { manualLabel = it },
+                    placeholder = { Text("App display name (e.g. SBI YONO)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = manualPackage,
+                    onValueChange = { manualPackage = it },
+                    placeholder = { Text("Package ID (e.g. com.sbi.lotusintouch)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close", color = palette.primaryAction) }
+            if (manualPackage.trim().contains(".")) {
+                TextButton(
+                    onClick = {
+                        val pkg = manualPackage.trim()
+                        val label = manualLabel.trim().ifBlank { pkg }
+                        onPick(label, pkg)
+                    }
+                ) {
+                    Text("Add Package", color = palette.emerald)
+                }
+            } else {
+                TextButton(onClick = onDismiss) { Text("Close", color = palette.primaryAction) }
+            }
+        },
+        dismissButton = {
+            if (manualPackage.trim().contains(".")) {
+                TextButton(onClick = onDismiss) { Text("Close", color = palette.textSecondary) }
+            }
         }
     )
 }
 
-private fun loadLaunchableApps(context: Context): List<InstalledApp> {
+private fun loadUpiApps(context: Context): List<InstalledApp> {
     val manager = context.packageManager
-    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("upi://pay"))
     val resolved = runCatching {
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             manager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))

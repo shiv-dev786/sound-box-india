@@ -216,7 +216,7 @@ internal fun UpdateAvailableDialog(
                 )
                 Spacer(Modifier.height(4.dp))
                 SaffronButton(
-                    text = "Install update now",
+                    text = "नया अपडेट डाउनलोड करें",
                     onClick = onInstallNow,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -227,7 +227,7 @@ internal fun UpdateAvailableDialog(
         confirmButton = {},
         dismissButton = {
             TextButton(onClick = onLater) {
-                Text("Later", color = palette.textSecondary, fontWeight = FontWeight.SemiBold)
+                Text("बाद में", color = palette.textSecondary, fontWeight = FontWeight.SemiBold)
             }
         }
     )
