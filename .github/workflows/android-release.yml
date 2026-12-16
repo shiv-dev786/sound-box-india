@@ -310,7 +310,7 @@ jobs:
             exit 0
           fi
 
-          KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
+          KEYSTORE_PATH="${RUNNER_TEMP}/release.p12"
           (
             umask 077
             if ! printf '%s' "$SOUNDBOX_KEYSTORE_BASE64" | tr -d '\r\n\t "' | base64 --decode > "$KEYSTORE_PATH"; then
@@ -502,7 +502,9 @@ jobs:
       - name: Clean up temporary signing files
         if: always()
         run: |
-          rm -f "${RUNNER_TEMP}/release.keystore" \
+          rm -f "${RUNNER_TEMP}/release.p12" \
+                "${RUNNER_TEMP}/release.keystore" \
+                release.p12 \
                 release.keystore \
                 keystore.properties
           if [ "${{ steps.signing.outputs.created_fallback_keystore }}" = "true" ]; then
