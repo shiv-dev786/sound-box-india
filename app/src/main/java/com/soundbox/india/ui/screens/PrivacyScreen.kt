@@ -532,7 +532,7 @@ fun PrivacyScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(backupFiles, key = { it.uri.toString() }) { file ->
+                        items(backupFiles, key = { it.uri.toString() }, contentType = { "backup_file" }) { file ->
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = palette.surfaceMuted,

@@ -1,5 +1,7 @@
 package com.soundbox.india.core.model
 
+import androidx.compose.runtime.Immutable
+
 enum class UiLanguage(val code: String, val label: String) {
     ENGLISH("en", "English"),
     HINDI("hi", "हिंदी");
@@ -27,6 +29,7 @@ enum class AppLockTimeout(
     }
 }
 
+@Immutable
 data class AppSettings(
     val profileName: String = "",
     val language: Language = Language.HINDI,

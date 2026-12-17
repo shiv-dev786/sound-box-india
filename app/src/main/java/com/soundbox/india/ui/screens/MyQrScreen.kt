@@ -1,5 +1,6 @@
 package com.soundbox.india.ui.screens
 
+import android.content.ClipData
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,10 +47,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,15 +61,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.soundbox.india.R
 import com.soundbox.india.core.model.UiLanguage
 import com.soundbox.india.domain.UpiQrGenerator
@@ -100,7 +106,8 @@ fun MyQrScreen(
     val palette = SoundboxTheme.colors
     val isHindiUi = uiLanguage == UiLanguage.HINDI
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val coroutineScope = rememberCoroutineScope()
 
     val cleanedSavedUpi = upiId.trim()
     val hasValidUpi = UpiQrGenerator.isValidUpiId(cleanedSavedUpi)
@@ -112,11 +119,22 @@ fun MyQrScreen(
     val draftValid = UpiQrGenerator.isValidUpiId(trimmedDraft)
     val showValidationError = draftUpi.isNotBlank() && !draftValid
 
-    val qrBitmap = remember(cleanedSavedUpi, shopName) {
-        if (hasValidUpi) UpiQrGenerator.generateBitmap(cleanedSavedUpi, shopName, 640) else null
+    val cachedQr = remember(cleanedSavedUpi, shopName, hasValidUpi) {
+        if (hasValidUpi) UpiQrGenerator.cachedBitmap(cleanedSavedUpi, shopName, 640) else null
     }
-    DisposableEffect(qrBitmap) {
-        onDispose { qrBitmap?.recycle() }
+    val qrBitmap by produceState(
+        initialValue = cachedQr,
+        key1 = cleanedSavedUpi,
+        key2 = shopName,
+        key3 = hasValidUpi
+    ) {
+        value = if (!hasValidUpi) {
+            null
+        } else {
+            cachedQr ?: withContext(Dispatchers.Default) {
+                UpiQrGenerator.generateBitmap(cleanedSavedUpi, shopName, 640)
+            }
+        }
     }
 
     Box(
@@ -272,7 +290,7 @@ fun MyQrScreen(
                             }
                         }
 
-                        qrBitmap == null -> {
+                        !hasValidUpi -> {
                             // Empty State when no UPI ID is saved
                             GlassCard(
                                 contentPadding = 24.dp,
@@ -381,14 +399,30 @@ fun MyQrScreen(
                                         color = Color.White,
                                         border = BorderStroke(1.5.dp, Color(0xFFE2E8F0))
                                     ) {
-                                        Image(
-                                            bitmap = qrBitmap.asImageBitmap(),
-                                            contentDescription = "Universal NPCI UPI QR Code",
-                                            modifier = Modifier
-                                                .size(230.dp)
-                                                .padding(6.dp)
-                                                .testTag("qr_code_image")
-                                        )
+                                        val renderedQr = qrBitmap
+                                        if (renderedQr != null) {
+                                            Image(
+                                                bitmap = renderedQr.asImageBitmap(),
+                                                contentDescription = "Universal NPCI UPI QR Code",
+                                                modifier = Modifier
+                                                    .size(230.dp)
+                                                    .padding(6.dp)
+                                                    .testTag("qr_code_image")
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(230.dp)
+                                                    .padding(6.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    color = palette.emerald,
+                                                    strokeWidth = 3.dp,
+                                                    modifier = Modifier.size(32.dp)
+                                                )
+                                            }
+                                        }
                                     }
 
                                     Spacer(Modifier.height(14.dp))
@@ -398,7 +432,11 @@ fun MyQrScreen(
                                             .clip(RoundedCornerShape(50))
                                             .background(Color(0xFFF3F6FC))
                                             .clickable {
-                                                clipboard.setText(AnnotatedString(cleanedSavedUpi))
+                                                coroutineScope.launch {
+                                                    clipboard.setClipEntry(
+                                                        ClipEntry(ClipData.newPlainText("UPI ID", cleanedSavedUpi))
+                                                    )
+                                                }
                                                 Toast.makeText(context, "UPI ID copied", Toast.LENGTH_SHORT).show()
                                             }
                                             .padding(horizontal = 14.dp, vertical = 8.dp)

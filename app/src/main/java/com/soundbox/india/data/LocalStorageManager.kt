@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
+import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import com.soundbox.india.core.common.AppLog
 import com.soundbox.india.core.common.Formatters
@@ -29,6 +30,7 @@ class BackupPassphraseRequiredException(
     message: String = "Enter your backup passphrase to decrypt this portable backup"
 ) : IllegalStateException(message)
 
+@Immutable
 data class SavedLocalFile(
     val id: String,
     val name: String,
@@ -38,6 +40,7 @@ data class SavedLocalFile(
     val mimeType: String
 )
 
+@Immutable
 data class EncryptedBackupSummary(
     val fileName: String,
     val exportedAtReadable: String,
@@ -61,6 +64,7 @@ data class BackupRestorePayload(
     val upiId: String? = null
 )
 
+@Immutable
 data class StorageBreakdown(
     val databaseBytes: Long = 0L,
     val settingsBytes: Long = 0L,

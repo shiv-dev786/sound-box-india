@@ -148,9 +148,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         refreshPermissions()
         refreshTtsVoices()
-        refreshStorageSize()
-        refreshSavedFiles()
-        refreshNetworkStatus()
     }
 
     fun retryStartup() {
@@ -189,14 +186,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshPermissions() {
-        val context = getApplication<Application>()
-        val canListen = runCatching { MonitorController.canListen(context) }.getOrDefault(false)
-        _listenerEnabled.value = canListen
-        if (canListen && !PaymentNotificationListener.isConnected.value) {
-            MonitorController.requestRebind(context)
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            val (canListen, batteryExempt, audio) = withContext(Dispatchers.IO) {
+                val listen = runCatching { MonitorController.canListen(context) }.getOrDefault(false)
+                if (listen && !PaymentNotificationListener.isConnected.value) {
+                    runCatching { MonitorController.requestRebind(context) }
+                }
+                val battery = runCatching {
+                    MonitorController.isIgnoringBatteryOptimizations(context)
+                }.getOrDefault(true)
+                val outLabel = runCatching { container.audioOutputLabel() }.getOrDefault("Phone Speaker")
+                Triple(listen, battery, outLabel)
+            }
+            _listenerEnabled.value = canListen
+            _batteryExempt.value = batteryExempt
+            _audioOutput.value = audio
         }
-        _batteryExempt.value = runCatching { MonitorController.isIgnoringBatteryOptimizations(context) }.getOrDefault(true)
-        _audioOutput.value = runCatching { container.audioOutputLabel() }.getOrDefault("Phone Speaker")
         refreshStorageSize()
         refreshSavedFiles()
         refreshNetworkStatus()

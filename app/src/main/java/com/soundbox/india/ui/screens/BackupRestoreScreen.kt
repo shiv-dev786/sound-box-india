@@ -55,7 +55,6 @@ import com.soundbox.india.core.model.UiLanguage
 import com.soundbox.india.data.LocalStorageManager
 import com.soundbox.india.data.SavedLocalFile
 import com.soundbox.india.data.StorageBreakdown
-import com.soundbox.india.domain.Analytics
 import com.soundbox.india.ui.components.ConfirmDialog
 import com.soundbox.india.ui.components.GlassCard
 import com.soundbox.india.ui.components.NeonButton
@@ -81,7 +80,7 @@ fun BackupRestoreScreen(
     onBackupNow: () -> Unit,
     onRestoreBackupFile: (SavedLocalFile) -> Unit,
     onExportPdfAll: (periodLabel: String, List<Transaction>) -> Unit,
-    onExportCsvAll: (String) -> Unit,
+    onExportCsvAll: (List<Transaction>) -> Unit,
     onRefreshSavedFiles: () -> Unit,
     onOpenSavedFile: (SavedLocalFile) -> Unit,
     onDeleteSavedFile: (SavedLocalFile) -> Unit,
@@ -269,7 +268,7 @@ fun BackupRestoreScreen(
                             )
                             NeonOutlineButton(
                                 text = "Export CSV",
-                                onClick = { onExportCsvAll(Analytics.csv(transactions)) },
+                                onClick = { onExportCsvAll(transactions) },
                                 enabled = transactions.isNotEmpty(),
                                 icon = Icons.Filled.TableChart,
                                 tint = palette.emerald,

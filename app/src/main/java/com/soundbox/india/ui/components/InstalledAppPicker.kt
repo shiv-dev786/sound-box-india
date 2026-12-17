@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,19 +12,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,7 +36,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.soundbox.india.ui.theme.SoundboxTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
+@Immutable
 data class InstalledApp(val label: String, val packageName: String)
 
 @Composable
@@ -44,10 +52,13 @@ fun InstalledAppPicker(
     var query by remember { mutableStateOf("") }
     var manualPackage by remember { mutableStateOf("") }
     var manualLabel by remember { mutableStateOf("") }
-    val apps = remember { loadUpiApps(context) }
+    val apps by produceState<List<InstalledApp>?>(initialValue = null, context) {
+        value = withContext(Dispatchers.IO) { loadUpiApps(context) }
+    }
     val filtered = remember(apps, query) {
+        val loaded = apps ?: return@remember emptyList()
         val q = query.trim().lowercase()
-        if (q.isEmpty()) apps else apps.filter {
+        if (q.isEmpty()) loaded else loaded.filter {
             it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
         }
     }
@@ -69,28 +80,43 @@ fun InstalledAppPicker(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
-                LazyColumn(modifier = Modifier.heightIn(max = 240.dp)) {
-                    items(filtered, key = { it.packageName }) { app ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    app.label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = palette.textPrimary
-                                )
-                                Text(
-                                    app.packageName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.textSecondary
-                                )
-                            }
-                            TextButton(onClick = { onPick(app.label, app.packageName) }) {
-                                Text("Add", color = palette.primaryAction)
+                if (apps == null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(100.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 2.5.dp,
+                            color = palette.primaryAction
+                        )
+                    }
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 240.dp)) {
+                        items(filtered, key = { it.packageName }, contentType = { "upi_app" }) { app ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        app.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.textPrimary
+                                    )
+                                    Text(
+                                        app.packageName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textSecondary
+                                    )
+                                }
+                                TextButton(onClick = { onPick(app.label, app.packageName) }) {
+                                    Text("Add", color = palette.primaryAction)
+                                }
                             }
                         }
                     }

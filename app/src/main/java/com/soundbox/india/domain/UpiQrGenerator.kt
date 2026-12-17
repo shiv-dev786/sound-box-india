@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.util.LruCache
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -23,6 +24,11 @@ import java.io.ByteArrayOutputStream
 object UpiQrGenerator {
 
     private val UPI_ID_REGEX = Regex("^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9.-]{1,64}$")
+    private val previewCache = object : LruCache<String, Bitmap>(6) {
+        override fun entryRemoved(evicted: Boolean, key: String, oldValue: Bitmap, newValue: Bitmap?) {
+            // Do not recycle on eviction while Compose Image may hold a frame reference; GC reclaims safely.
+        }
+    }
 
     /** Returns true if [rawUpiId] matches the standard NPCI `username@bankhandle` VPA format. */
     fun isValidUpiId(rawUpiId: String): Boolean {
@@ -44,12 +50,29 @@ object UpiQrGenerator {
         return "upi://pay?pa=$encodedPa&pn=$encodedPn&cu=INR"
     }
 
+    private fun cacheKey(upiId: String, payeeName: String, sizePx: Int): String =
+        "${upiId.trim()}|${payeeName.trim()}|$sizePx"
+
+    /** Returns an in-memory cached QR bitmap if already rendered, avoiding ZXing re-encoding. */
+    fun cachedBitmap(upiId: String, payeeName: String, sizePx: Int = 640): Bitmap? {
+        if (!isValidUpiId(upiId)) return null
+        return previewCache.get(cacheKey(upiId, payeeName, sizePx))?.takeIf { !it.isRecycled }
+    }
+
     /**
      * Generates a high-contrast QR bitmap using [ErrorCorrectionLevel.H] and a crisp white
      * quiet-zone border (`MARGIN = 4`) for effortless scanning in shop lighting.
      */
     fun generateBitmap(upiId: String, payeeName: String, sizePx: Int = 640): Bitmap? {
         if (!isValidUpiId(upiId)) return null
+        val key = cacheKey(upiId, payeeName, sizePx)
+        previewCache.get(key)?.takeIf { !it.isRecycled }?.let { return it }
+        val generated = encodeBitmapUncached(upiId, payeeName, sizePx) ?: return null
+        previewCache.put(key, generated)
+        return generated
+    }
+
+    private fun encodeBitmapUncached(upiId: String, payeeName: String, sizePx: Int): Bitmap? {
         return runCatching {
             val uri = buildUpiUri(upiId, payeeName)
             val hints = mapOf(
@@ -84,7 +107,7 @@ object UpiQrGenerator {
         if (!isValidUpiId(upiId)) return null
         val cleanUpi = upiId.trim()
         val displayShop = shopName.trim().ifBlank { "Scan & Pay Here" }
-        val qrBitmap = generateBitmap(cleanUpi, displayShop, 780) ?: return null
+        val qrBitmap = encodeBitmapUncached(cleanUpi, displayShop, 780) ?: return null
 
         var bitmap: Bitmap? = null
         return try {
@@ -95,163 +118,134 @@ object UpiQrGenerator {
                 bitmap = standee
                 val canvas = Canvas(standee)
 
-            // Crisp off-white outer print margin
-            canvas.drawColor(Color.parseColor("#F4F7FB"))
+                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+                val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+                val boldTypeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
 
-            // Outer white standee card
-            val cardRect = RectF(44f, 44f, width - 44f, height - 44f)
-            val cardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-            val cardBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#CBD5E1")
-                style = Paint.Style.STROKE
-                strokeWidth = 4f
-            }
-            canvas.drawRoundRect(cardRect, 44f, 44f, cardBgPaint)
-            canvas.drawRoundRect(cardRect, 44f, 44f, cardBorderPaint)
+                // Crisp off-white outer print margin
+                canvas.drawColor(Color.parseColor("#F4F7FB"))
 
-            // Deep Navy Header Banner
-            val headerRect = RectF(44f, 44f, width - 44f, 270f)
-            val navyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0B1E40") }
-            canvas.drawRoundRect(headerRect, 44f, 44f, navyPaint)
-            // Square off bottom corners of header
-            canvas.drawRect(44f, 210f, width - 44f, 270f, navyPaint)
+                // Outer white standee card
+                val cardRect = RectF(44f, 44f, width - 44f, height - 44f)
+                fillPaint.color = Color.WHITE
+                canvas.drawRoundRect(cardRect, 44f, 44f, fillPaint)
+                strokePaint.color = Color.parseColor("#CBD5E1")
+                strokePaint.strokeWidth = 4f
+                canvas.drawRoundRect(cardRect, 44f, 44f, strokePaint)
 
-            // Tricolor accent strip centered in header
-            val stripTop = 256f
-            val stripH = 14f
-            val thirdW = (width - 88f) / 3f
-            canvas.drawRect(44f, stripTop, 44f + thirdW, stripTop + stripH, Paint().apply { color = Color.parseColor("#FF9933") })
-            canvas.drawRect(44f + thirdW, stripTop, 44f + thirdW * 2f, stripTop + stripH, Paint().apply { color = Color.WHITE })
-            canvas.drawRect(44f + thirdW * 2f, stripTop, width - 44f, stripTop + stripH, Paint().apply { color = Color.parseColor("#138808") })
+                // Deep Navy Header Banner
+                val headerRect = RectF(44f, 44f, width - 44f, 270f)
+                fillPaint.color = Color.parseColor("#0B1E40")
+                canvas.drawRoundRect(headerRect, 44f, 44f, fillPaint)
+                // Square off bottom corners of header
+                canvas.drawRect(44f, 210f, width - 44f, 270f, fillPaint)
 
-            val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                textSize = 54f
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                textAlign = Paint.Align.CENTER
-            }
-            canvas.drawText("Sound Box India", width / 2f, 146f, brandPaint)
+                // Tricolor accent strip centered in header
+                val stripTop = 256f
+                val stripH = 14f
+                val thirdW = (width - 88f) / 3f
+                fillPaint.color = Color.parseColor("#FF9933")
+                canvas.drawRect(44f, stripTop, 44f + thirdW, stripTop + stripH, fillPaint)
+                fillPaint.color = Color.WHITE
+                canvas.drawRect(44f + thirdW, stripTop, 44f + thirdW * 2f, stripTop + stripH, fillPaint)
+                fillPaint.color = Color.parseColor("#138808")
+                canvas.drawRect(44f + thirdW * 2f, stripTop, width - 44f, stripTop + stripH, fillPaint)
 
-            val subHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#CBD5E1")
-                textSize = 30f
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                textAlign = Paint.Align.CENTER
-            }
-            canvas.drawText("ALL-IN-ONE UPI PAYMENT QR", width / 2f, 206f, subHeaderPaint)
+                textPaint.typeface = boldTypeface
+                textPaint.color = Color.WHITE
+                textPaint.textSize = 54f
+                canvas.drawText("Sound Box India", width / 2f, 146f, textPaint)
 
-            // Shop Name
-            val shopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#0B1E40")
-                textSize = if (displayShop.length > 22) 48f else 58f
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                textAlign = Paint.Align.CENTER
-            }
-            canvas.drawText(displayShop.take(36), width / 2f, 368f, shopPaint)
+                textPaint.color = Color.parseColor("#CBD5E1")
+                textPaint.textSize = 30f
+                canvas.drawText("ALL-IN-ONE UPI PAYMENT QR", width / 2f, 206f, textPaint)
 
-            val scanHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#475569")
-                textSize = 30f
-                textAlign = Paint.Align.CENTER
-            }
-            canvas.drawText("Scan & Pay with any UPI App  •  किसी भी UPI ऐप से पेमेंट करें", width / 2f, 422f, scanHintPaint)
+                // Shop Name
+                textPaint.color = Color.parseColor("#0B1E40")
+                textPaint.textSize = if (displayShop.length > 22) 48f else 58f
+                canvas.drawText(displayShop.take(36), width / 2f, 368f, textPaint)
 
-            // High-Contrast QR Frame with Quiet Zone
-            val qrSize = 780
-            val qrLeft = (width - qrSize) / 2f
-            val qrTop = 468f
-            val frameRect = RectF(qrLeft - 24f, qrTop - 24f, qrLeft + qrSize + 24f, qrTop + qrSize + 24f)
-            val qrBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#0B1E40")
-                style = Paint.Style.STROKE
-                strokeWidth = 6f
-            }
-            canvas.drawRoundRect(frameRect, 28f, 28f, cardBgPaint)
-            canvas.drawRoundRect(frameRect, 28f, 28f, qrBorderPaint)
-            canvas.drawBitmap(
-                qrBitmap,
-                null,
-                Rect(qrLeft.toInt(), qrTop.toInt(), (qrLeft + qrSize).toInt(), (qrTop + qrSize).toInt()),
-                null
-            )
+                textPaint.typeface = Typeface.DEFAULT
+                textPaint.color = Color.parseColor("#475569")
+                textPaint.textSize = 30f
+                canvas.drawText("Scan & Pay with any UPI App  •  किसी भी UPI ऐप से पेमेंट करें", width / 2f, 422f, textPaint)
 
-            // Emerald UPI ID Pill
-            val upiPillRect = RectF(160f, 1304f, width - 160f, 1384f)
-            val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#ECFDF5") }
-            val pillBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#A7F3D0")
-                style = Paint.Style.STROKE
-                strokeWidth = 3f
-            }
-            canvas.drawRoundRect(upiPillRect, 40f, 40f, pillBgPaint)
-            canvas.drawRoundRect(upiPillRect, 40f, 40f, pillBorderPaint)
-
-            val upiLabel = "UPI ID: $cleanUpi"
-            val upiTextSize = when {
-                upiLabel.length > 42 -> 24f
-                upiLabel.length > 34 -> 28f
-                else -> 34f
-            }
-            val upiTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#107C41")
-                textSize = upiTextSize
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                textAlign = Paint.Align.CENTER
-            }
-            canvas.drawText(upiLabel, width / 2f, 1356f, upiTextPaint)
-
-            // Supported UPI App Badges Row (GPay, PhonePe, Paytm, BHIM)
-            val apps = listOf(
-                Triple("GPay", Color.parseColor("#1A73E8"), Color.parseColor("#EFF6FF")),
-                Triple("PhonePe", Color.parseColor("#5F259F"), Color.parseColor("#F5F3FF")),
-                Triple("Paytm", Color.parseColor("#0284C7"), Color.parseColor("#E0F2FE")),
-                Triple("BHIM UPI", Color.parseColor("#F37021"), Color.parseColor("#FFF7ED"))
-            )
-            val badgeW = 228f
-            val badgeH = 70f
-            val badgeGap = 24f
-            val totalRowW = apps.size * badgeW + (apps.size - 1) * badgeGap
-            var startX = (width - totalRowW) / 2f
-            val badgeTop = 1422f
-
-            apps.forEach { (label, textColor, bgColor) ->
-                val rect = RectF(startX, badgeTop, startX + badgeW, badgeTop + badgeH)
-                canvas.drawRoundRect(rect, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgColor })
-                canvas.drawRoundRect(
-                    rect,
-                    18f,
-                    18f,
-                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = textColor
-                        alpha = 80
-                        style = Paint.Style.STROKE
-                        strokeWidth = 2.5f
-                    }
+                // High-Contrast QR Frame with Quiet Zone
+                val qrSize = 780
+                val qrLeft = (width - qrSize) / 2f
+                val qrTop = 468f
+                val frameRect = RectF(qrLeft - 24f, qrTop - 24f, qrLeft + qrSize + 24f, qrTop + qrSize + 24f)
+                fillPaint.color = Color.WHITE
+                strokePaint.color = Color.parseColor("#0B1E40")
+                strokePaint.strokeWidth = 6f
+                canvas.drawRoundRect(frameRect, 28f, 28f, fillPaint)
+                canvas.drawRoundRect(frameRect, 28f, 28f, strokePaint)
+                canvas.drawBitmap(
+                    qrBitmap,
+                    null,
+                    Rect(qrLeft.toInt(), qrTop.toInt(), (qrLeft + qrSize).toInt(), (qrTop + qrSize).toInt()),
+                    null
                 )
-                val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = textColor
-                    textSize = 30f
-                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                    textAlign = Paint.Align.CENTER
+
+                // Emerald UPI ID Pill
+                val upiPillRect = RectF(160f, 1304f, width - 160f, 1384f)
+                fillPaint.color = Color.parseColor("#ECFDF5")
+                strokePaint.color = Color.parseColor("#A7F3D0")
+                strokePaint.strokeWidth = 3f
+                canvas.drawRoundRect(upiPillRect, 40f, 40f, fillPaint)
+                canvas.drawRoundRect(upiPillRect, 40f, 40f, strokePaint)
+
+                val upiLabel = "UPI ID: $cleanUpi"
+                textPaint.typeface = boldTypeface
+                textPaint.color = Color.parseColor("#107C41")
+                textPaint.textSize = when {
+                    upiLabel.length > 42 -> 24f
+                    upiLabel.length > 34 -> 28f
+                    else -> 34f
                 }
-                canvas.drawText(label, startX + badgeW / 2f, badgeTop + 46f, badgeTextPaint)
-                startX += badgeW + badgeGap
-            }
+                canvas.drawText(upiLabel, width / 2f, 1356f, textPaint)
 
-            // Footer trust line
-            val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#64748B")
-                textSize = 24f
-                textAlign = Paint.Align.CENTER
-            }
-            canvas.drawText(
-                "100% Direct to Bank Account  •  Instant Voice Confirmation by Sound Box India",
-                width / 2f,
-                1554f,
-                footerPaint
-            )
+                // Supported UPI App Badges Row (GPay, PhonePe, Paytm, BHIM)
+                val apps = listOf(
+                    Triple("GPay", Color.parseColor("#1A73E8"), Color.parseColor("#EFF6FF")),
+                    Triple("PhonePe", Color.parseColor("#5F259F"), Color.parseColor("#F5F3FF")),
+                    Triple("Paytm", Color.parseColor("#0284C7"), Color.parseColor("#E0F2FE")),
+                    Triple("BHIM UPI", Color.parseColor("#F37021"), Color.parseColor("#FFF7ED"))
+                )
+                val badgeW = 228f
+                val badgeH = 70f
+                val badgeGap = 24f
+                val totalRowW = apps.size * badgeW + (apps.size - 1) * badgeGap
+                var startX = (width - totalRowW) / 2f
+                val badgeTop = 1422f
 
-                val output = ByteArrayOutputStream()
+                strokePaint.strokeWidth = 2.5f
+                textPaint.textSize = 30f
+                apps.forEach { (label, textColor, bgColor) ->
+                    val rect = RectF(startX, badgeTop, startX + badgeW, badgeTop + badgeH)
+                    fillPaint.color = bgColor
+                    canvas.drawRoundRect(rect, 18f, 18f, fillPaint)
+                    strokePaint.color = textColor
+                    strokePaint.alpha = 80
+                    canvas.drawRoundRect(rect, 18f, 18f, strokePaint)
+                    textPaint.color = textColor
+                    canvas.drawText(label, startX + badgeW / 2f, badgeTop + 46f, textPaint)
+                    startX += badgeW + badgeGap
+                }
+
+                // Footer trust line
+                textPaint.typeface = Typeface.DEFAULT
+                textPaint.color = Color.parseColor("#64748B")
+                textPaint.textSize = 24f
+                canvas.drawText(
+                    "100% Direct to Bank Account  •  Instant Voice Confirmation by Sound Box India",
+                    width / 2f,
+                    1554f,
+                    textPaint
+                )
+
+                val output = ByteArrayOutputStream(64 * 1024)
                 standee.compress(Bitmap.CompressFormat.PNG, 100, output)
                 output.toByteArray()
             }.getOrNull()

@@ -102,7 +102,7 @@ fun HistoryScreen(
     use24HourTime: Boolean,
     onSelectTransaction: (Transaction) -> Unit,
     onDelete: (Long) -> Unit,
-    onShareCsv: (String) -> Unit,
+    onShareCsv: (List<Transaction>) -> Unit,
     onExportPdf: (periodLabel: String, List<Transaction>) -> Unit,
     onReplay: (Transaction) -> Unit,
     onBackupNow: () -> Unit,
@@ -170,7 +170,17 @@ fun HistoryScreen(
     }
 
     val summary = remember(filtered) { Analytics.summary(filtered) }
+    val summaryTotalText = remember(summary) { Formatters.money(summary.total) }
     val grouped = remember(filtered) { Analytics.groupByDay(filtered) }
+    val dayTotals = remember(grouped) {
+        grouped.associate { (dayStart, dayItems) ->
+            dayStart to Formatters.money(dayItems.fold(BigDecimal.ZERO) { acc, t -> acc + t.amount })
+        }
+    }
+    val todayStart = remember(transactions, selectedRange) {
+        Formatters.startOfDay(System.currentTimeMillis())
+    }
+    val yesterdayStart = remember(todayStart) { todayStart - Analytics.DAY_MS }
 
     val rangePeriodLabel = remember(selectedRange, customStartMs, customEndMs) {
         if (selectedRange == HistoryRange.CUSTOM && customStartMs != null && customEndMs != null) {
@@ -279,7 +289,7 @@ fun HistoryScreen(
                                     text = { Text("Share as CSV", color = palette.textPrimary) },
                                     onClick = {
                                         exportMenuOpen = false
-                                        onShareCsv(Analytics.csv(filtered))
+                                        onShareCsv(filtered)
                                     }
                                 )
                             }
@@ -352,7 +362,7 @@ fun HistoryScreen(
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(HistoryRange.entries, key = { it.name }) { range ->
+                        items(HistoryRange.entries, key = { it.name }, contentType = { "range_chip" }) { range ->
                             val selected = selectedRange == range
                             val text = if (range == HistoryRange.CUSTOM && selected && customStartMs != null && customEndMs != null) {
                                 "${Formatters.date(customStartMs!!)} - ${Formatters.date(customEndMs!!)}"
@@ -397,7 +407,7 @@ fun HistoryScreen(
                         icon = Icons.Filled.CurrencyRupee,
                         iconTint = RoyalBlue,
                         badgeBg = palette.infoBg,
-                        value = Formatters.money(summary.total),
+                        value = summaryTotalText,
                         label = if (isHindiUi) "कुल कलेक्शन" else "Total Collection",
                         modifier = Modifier.weight(1f)
                     )
@@ -418,7 +428,7 @@ fun HistoryScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(HistoryChipFilter.entries, key = { it.name }) { chip ->
+                    items(HistoryChipFilter.entries, key = { it.name }, contentType = { "filter_chip" }) { chip ->
                         val selected = selectedChip == chip
                         Surface(
                             shape = RoundedCornerShape(50),
@@ -487,8 +497,9 @@ fun HistoryScreen(
                 }
             } else {
                 grouped.forEach { (dayStart, dayItems) ->
-                    val dayTotal = dayItems.fold(BigDecimal.ZERO) { acc, t -> acc + t.amount }
-                    item(key = "header-$dayStart") {
+                    val dayTotalText = dayTotals[dayStart] ?: Formatters.money(BigDecimal.ZERO)
+                    val headerLabel = dayLabel(dayStart, todayStart, yesterdayStart)
+                    item(key = "header-$dayStart", contentType = "day_header") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -497,13 +508,13 @@ fun HistoryScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = dayLabel(dayStart),
+                                text = headerLabel,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = palette.textSecondary
                             )
                             Text(
-                                text = Formatters.money(dayTotal),
+                                text = dayTotalText,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = palette.emerald
@@ -511,9 +522,11 @@ fun HistoryScreen(
                         }
                     }
 
-                    items(dayItems, key = { it.id }) { tx ->
+                    items(dayItems, key = { it.id }, contentType = { "history_tx" }) { tx ->
                         HistoryTransactionCard(
                             transaction = tx,
+                            todayStart = todayStart,
+                            yesterdayStart = yesterdayStart,
                             use24HourTime = use24HourTime,
                             onClick = { onSelectTransaction(tx) },
                             onReplay = { onReplay(tx) },
@@ -606,6 +619,8 @@ private fun HistorySummaryTile(
 @Composable
 private fun HistoryTransactionCard(
     transaction: Transaction,
+    todayStart: Long,
+    yesterdayStart: Long,
     use24HourTime: Boolean,
     onClick: () -> Unit,
     onReplay: () -> Unit,
@@ -619,6 +634,11 @@ private fun HistoryTransactionCard(
     val appName = transaction.upiApp.ifBlank { "UPI" }
     val avatarColor = remember(appName) { avatarColorFor(appName) }
     val appInitial = remember(appName) { appName.take(1).uppercase() }
+    val amountText = remember(transaction.amount) { Formatters.money(transaction.amount) }
+    val timestampText = remember(transaction.timestamp, todayStart, yesterdayStart, use24HourTime) {
+        val dayStart = Formatters.startOfDay(transaction.timestamp)
+        "${dayLabel(dayStart, todayStart, yesterdayStart)}, ${Formatters.time(transaction.timestamp, use24HourTime)}"
+    }
 
     GlassCard(
         modifier = modifier.testTag("history_tx_card_${transaction.id}"),
@@ -648,7 +668,7 @@ private fun HistoryTransactionCard(
 
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = Formatters.money(transaction.amount),
+                    text = amountText,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = palette.textPrimary
@@ -662,7 +682,7 @@ private fun HistoryTransactionCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${dayLabel(Formatters.startOfDay(transaction.timestamp))}, ${Formatters.time(transaction.timestamp, use24HourTime)}",
+                    text = timestampText,
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textSecondary
                 )
@@ -722,8 +742,8 @@ private fun avatarColorFor(seed: String): Color {
     return palette[(seed.hashCode() and 0x7FFFFFFF) % palette.size]
 }
 
-private fun dayLabel(dayStart: Long): String = when {
-    Formatters.isSameDay(dayStart, System.currentTimeMillis()) -> "Today"
-    Formatters.isYesterday(dayStart) -> "Yesterday"
+private fun dayLabel(dayStart: Long, todayStart: Long, yesterdayStart: Long): String = when (dayStart) {
+    todayStart -> "Today"
+    yesterdayStart -> "Yesterday"
     else -> Formatters.date(dayStart)
 }

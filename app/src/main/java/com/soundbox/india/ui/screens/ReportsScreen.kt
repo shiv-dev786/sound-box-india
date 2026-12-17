@@ -92,7 +92,7 @@ fun ReportsScreen(
     uiLanguage: UiLanguage,
     use24HourTime: Boolean,
     onExportPdf: (periodLabel: String, List<Transaction>) -> Unit,
-    onExportCsv: (String) -> Unit,
+    onExportCsv: (List<Transaction>) -> Unit,
     onShareSummary: (String) -> Unit,
     onBackupNow: () -> Unit,
     onRefreshSavedFiles: () -> Unit,
@@ -204,7 +204,7 @@ fun ReportsScreen(
                 // Period Tabs
                 item(key = "pdf_period_tabs") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(ReportPeriod.entries, key = { it.name }) { option ->
+                        items(ReportPeriod.entries, key = { it.name }, contentType = { "report_period_chip" }) { option ->
                             val selected = period == option
                             Surface(
                                 shape = RoundedCornerShape(50),
@@ -374,7 +374,7 @@ fun ReportsScreen(
                             )
                             NeonOutlineButton(
                                 text = "Export CSV",
-                                onClick = { onExportCsv(Analytics.csv(scoped)) },
+                                onClick = { onExportCsv(scoped) },
                                 icon = Icons.Filled.TableChart,
                                 modifier = Modifier
                                     .weight(1f)

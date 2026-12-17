@@ -1,10 +1,14 @@
 package com.soundbox.india.core.model
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class UpiApp(
     val name: String,
     val packages: List<String>
 )
 
+@Immutable
 data class CustomUpiApp(
     val packageName: String,
     val name: String

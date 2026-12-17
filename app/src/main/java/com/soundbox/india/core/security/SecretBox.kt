@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import androidx.compose.runtime.Immutable
 import com.soundbox.india.core.common.AppLog
 import java.io.ByteArrayOutputStream
 import java.security.KeyStore
@@ -24,6 +25,7 @@ class EncryptionUnavailableException(
     cause: Throwable? = null
 ) : IllegalStateException(message, cause)
 
+@Immutable
 data class EncryptionStatus(
     val verifiedReady: Boolean,
     val hardwareBacked: Boolean,

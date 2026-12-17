@@ -76,8 +76,7 @@ class AppContainer(context: Context) {
     val staff = StaffRepository(db.staffDao(), appScope)
     val customApps = CustomAppRepository(db.customAppDao(), appScope)
 
-    private val parsingConfig = ParsingConfigLoader.load(appContext)
-    val parser = PaymentParser(parsingConfig)
+    val parser = PaymentParser { ParsingConfigLoader.load(appContext) }
 
     private val tts = TtsEngine(appContext)
     val ttsInitStatus: StateFlow<TtsInitStatus> = tts.initStatus
@@ -152,6 +151,10 @@ class AppContainer(context: Context) {
         }
 
         startupMaintenanceJob = appScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { parser.warmUp() }
+                    .onFailure { AppLog.warn("init", "Parser warmup skipped safely", it) }
+            }
             val cryptoStatus = withContext(Dispatchers.IO) { refreshEncryptionStatus() }
             if (!cryptoStatus.verifiedReady) {
                 addStartupWarning(

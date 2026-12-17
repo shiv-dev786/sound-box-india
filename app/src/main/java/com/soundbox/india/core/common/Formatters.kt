@@ -38,16 +38,21 @@ object Formatters {
      * Example: 1234567 -> 12,34,567.
      */
     private fun indianGroup(digits: String): String {
-        if (digits.length <= 3) return digits
-        val lastThree = digits.takeLast(3)
-        var rest = digits.dropLast(3)
-        val groups = ArrayDeque<String>()
-        while (rest.length > 2) {
-            groups.addFirst(rest.takeLast(2))
-            rest = rest.dropLast(2)
+        val len = digits.length
+        if (len <= 3) return digits
+        val leadLen = len - 3
+        val sb = StringBuilder(len + (leadLen / 2) + 1)
+        var i = 0
+        if (leadLen % 2 != 0) {
+            sb.append(digits[0]).append(',')
+            i = 1
         }
-        if (rest.isNotEmpty()) groups.addFirst(rest)
-        return groups.joinToString(",") + "," + lastThree
+        while (i < leadLen) {
+            sb.append(digits, i, i + 2).append(',')
+            i += 2
+        }
+        sb.append(digits, leadLen, len)
+        return sb.toString()
     }
 
     fun plain(amount: BigDecimal): String = amount.stripTrailingZeros().toPlainString()

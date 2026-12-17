@@ -66,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -126,7 +127,7 @@ import com.soundbox.india.ui.UpdateAvailableDialog
 import com.soundbox.india.ui.VerifiedBackupDialog
 import com.soundbox.india.ui.components.NeonBackground
 import com.soundbox.india.ui.components.SaffronButton
-import com.soundbox.india.ui.exportCsvReport
+import com.soundbox.india.ui.exportCsvTransactions
 import com.soundbox.india.ui.exportPdfReport
 import com.soundbox.india.ui.openSavedLocalFile
 import com.soundbox.india.ui.saveHighResQrStandee
@@ -237,6 +238,7 @@ class MainActivity : FragmentActivity() {
     }
 }
 
+@Immutable
 private data class Tab(
     val route: String,
     val labelEn: String,
@@ -278,6 +280,7 @@ private fun SoundboxRoot(
     val context = LocalContext.current
     val activity = context as? FragmentActivity
     val lifecycleOwner = LocalLifecycleOwner.current
+    val rootScope = rememberCoroutineScope()
 
     LaunchedEffect(startupUiState) {
         if (startupUiState is StartupUiState.Loading) {
@@ -286,8 +289,8 @@ private fun SoundboxRoot(
         }
     }
 
-    var fullScreenIntentAllowed by remember { mutableStateOf(PaymentPopupNotifier.canUseFullScreenIntent(context)) }
-    var screenLockAvailable by remember { mutableStateOf(AppLockHelper.canAuthenticate(context)) }
+    var fullScreenIntentAllowed by remember { mutableStateOf(true) }
+    var screenLockAvailable by remember { mutableStateOf(false) }
     var appUnlocked by rememberSaveable { mutableStateOf(false) }
     var lastBackgroundedElapsedMs by rememberSaveable { mutableLongStateOf(0L) }
     var appLockError by remember { mutableStateOf<String?>(null) }
@@ -295,6 +298,14 @@ private fun SoundboxRoot(
     var lastAuthPromptMs by remember { mutableLongStateOf(0L) }
     var onboardingStep by rememberSaveable { mutableStateOf(OnboardingStep.WELCOME) }
     var permissionRefreshTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(context) {
+        val (fsi, lock) = withContext(Dispatchers.IO) {
+            PaymentPopupNotifier.canUseFullScreenIntent(context) to AppLockHelper.canAuthenticate(context)
+        }
+        fullScreenIntentAllowed = fsi
+        screenLockAvailable = lock
+    }
 
     fun triggerUnlock() {
         val host = activity ?: return
@@ -393,7 +404,6 @@ private fun SoundboxRoot(
                     if (authPromptVisible && now - lastAuthPromptMs > 15_000L) {
                         authPromptVisible = false
                     }
-                    viewModel.refreshNetworkStatus()
                     if (settings.appLockEnabled && appUnlocked && lastBackgroundedElapsedMs > 0L) {
                         if (AppLockTimeoutPolicy.shouldRelock(
                                 timeout = settings.appLockTimeout,
@@ -409,9 +419,15 @@ private fun SoundboxRoot(
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.refreshPermissions()
-                    fullScreenIntentAllowed = PaymentPopupNotifier.canUseFullScreenIntent(context)
-                    screenLockAvailable = AppLockHelper.canAuthenticate(context)
                     permissionRefreshTick += 1
+                    rootScope.launch {
+                        val (fsi, lock) = withContext(Dispatchers.IO) {
+                            PaymentPopupNotifier.canUseFullScreenIntent(context) to
+                                AppLockHelper.canAuthenticate(context)
+                        }
+                        fullScreenIntentAllowed = fsi
+                        screenLockAvailable = lock
+                    }
                 }
                 Lifecycle.Event.ON_STOP -> {
                     val changingConfig = activity?.isChangingConfigurations == true
@@ -449,7 +465,7 @@ private fun SoundboxRoot(
     }
 
     LaunchedEffect(bootstrapped, settings.appLockEnabled) {
-        screenLockAvailable = AppLockHelper.canAuthenticate(context)
+        screenLockAvailable = withContext(Dispatchers.IO) { AppLockHelper.canAuthenticate(context) }
     }
 
     LaunchedEffect(activity, settings.screenPrivacyEnabled, settings.appLockEnabled, appUnlocked) {
@@ -803,23 +819,8 @@ private fun MainScaffold(
     val scope = rememberCoroutineScope()
     val palette = SoundboxTheme.colors
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val transactions by viewModel.transactions.collectAsStateWithLifecycle()
-    val staff by viewModel.staff.collectAsStateWithLifecycle()
     val listenerEnabled by viewModel.listenerEnabled.collectAsStateWithLifecycle()
-    val listenerConnected by viewModel.listenerConnected.collectAsStateWithLifecycle()
-    val monitorServiceRunning by viewModel.monitorServiceRunning.collectAsStateWithLifecycle()
-    val batteryExempt by viewModel.batteryExempt.collectAsStateWithLifecycle()
-    val lastEvent by viewModel.lastEvent.collectAsStateWithLifecycle()
-    val customApps by viewModel.customApps.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
-    val ttsVoices by viewModel.ttsVoices.collectAsStateWithLifecycle()
-    val audioOutput by viewModel.audioOutput.collectAsStateWithLifecycle()
-    val storageSizeLabel by viewModel.storageSizeLabel.collectAsStateWithLifecycle()
-    val storageBreakdown by viewModel.storageBreakdown.collectAsStateWithLifecycle()
-    val networkStatus by viewModel.networkStatus.collectAsStateWithLifecycle()
-    val encryptionStatus by viewModel.encryptionStatus.collectAsStateWithLifecycle()
-    val offlineVoiceStatus by viewModel.offlineVoiceStatus.collectAsStateWithLifecycle()
-    val savedFiles by viewModel.savedFiles.collectAsStateWithLifecycle()
     val startupWarnings by viewModel.startupWarnings.collectAsStateWithLifecycle()
     val activePopup by viewModel.activePopup.collectAsStateWithLifecycle()
 
@@ -885,13 +886,13 @@ private fun MainScaffold(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val fileName = resolveDisplayName(uri)
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                LocalStorageManager.readBackupFromUri(
+            val (fileName, result) = withContext(Dispatchers.IO) {
+                val resolvedName = resolveDisplayName(uri)
+                resolvedName to LocalStorageManager.readBackupFromUri(
                     context = context,
                     uri = uri,
-                    fileName = fileName
+                    fileName = resolvedName
                 )
             }
             result.onSuccess { payload ->
@@ -1082,11 +1083,11 @@ private fun MainScaffold(
         }
     }
 
-    fun handleExportCsv(csv: String) {
+    fun handleExportCsvTransactions(list: List<com.soundbox.india.core.model.Transaction>) {
         scope.launch {
-            exportCsvReport(
+            exportCsvTransactions(
                 context = context,
-                csv = csv,
+                transactions = list,
                 onSaved = { viewModel.refreshSavedFiles() }
             )
         }
@@ -1222,6 +1223,7 @@ private fun MainScaffold(
                         .fillMaxWidth()
                 ) {
                     composable("home") {
+                        val transactions by viewModel.transactions.collectAsStateWithLifecycle()
                         HomeScreen(
                             settings = settings,
                             transactions = transactions,
@@ -1245,6 +1247,8 @@ private fun MainScaffold(
                     }
 
                     composable("history") {
+                        val transactions by viewModel.transactions.collectAsStateWithLifecycle()
+                        val savedFiles by viewModel.savedFiles.collectAsStateWithLifecycle()
                         HistoryScreen(
                             transactions = transactions,
                             savedFiles = savedFiles,
@@ -1255,7 +1259,7 @@ private fun MainScaffold(
                                 navController.navigate("detail")
                             },
                             onDelete = { viewModel.deleteTransaction(it) },
-                            onShareCsv = { handleExportCsv(it) },
+                            onShareCsv = { handleExportCsvTransactions(it) },
                             onExportPdf = { label, list -> handleExportPdf(label, list) },
                             onReplay = { viewModel.replayAnnouncement(it) },
                             onBackupNow = { handleCreateBackupNow() },
@@ -1269,6 +1273,7 @@ private fun MainScaffold(
                     }
 
                     composable("settings") {
+                        val networkStatus by viewModel.networkStatus.collectAsStateWithLifecycle()
                         SettingsScreen(
                             settings = settings,
                             listenerEnabled = listenerEnabled,
@@ -1353,6 +1358,8 @@ private fun MainScaffold(
                     }
 
                     val reportsComposable: @Composable () -> Unit = {
+                        val transactions by viewModel.transactions.collectAsStateWithLifecycle()
+                        val savedFiles by viewModel.savedFiles.collectAsStateWithLifecycle()
                         ReportsScreen(
                             transactions = transactions,
                             savedFiles = savedFiles,
@@ -1360,7 +1367,7 @@ private fun MainScaffold(
                             uiLanguage = settings.uiLanguage,
                             use24HourTime = settings.use24HourTime,
                             onExportPdf = { label, list -> handleExportPdf(label, list) },
-                            onExportCsv = { handleExportCsv(it) },
+                            onExportCsv = { handleExportCsvTransactions(it) },
                             onShareSummary = { shareText(context, it) },
                             onBackupNow = { handleCreateBackupNow() },
                             onRefreshSavedFiles = { viewModel.refreshSavedFiles() },
@@ -1374,6 +1381,7 @@ private fun MainScaffold(
                     composable("reports") { reportsComposable() }
 
                     composable("detail") {
+                        val transactions by viewModel.transactions.collectAsStateWithLifecycle()
                         val selectedTx = remember(transactions, selectedTxId) {
                             selectedTxId?.let { id -> transactions.firstOrNull { it.id == id } }
                         }
@@ -1395,6 +1403,10 @@ private fun MainScaffold(
                     }
 
                     val paymentAlertsComposable: @Composable () -> Unit = {
+                        val listenerConnected by viewModel.listenerConnected.collectAsStateWithLifecycle()
+                        val monitorServiceRunning by viewModel.monitorServiceRunning.collectAsStateWithLifecycle()
+                        val batteryExempt by viewModel.batteryExempt.collectAsStateWithLifecycle()
+                        val lastEvent by viewModel.lastEvent.collectAsStateWithLifecycle()
                         PaymentAlertsScreen(
                             settings = settings,
                             listenerEnabled = listenerEnabled,
@@ -1466,6 +1478,7 @@ private fun MainScaffold(
                     composable("voice") { voiceComposable() }
 
                     composable("audio-settings") {
+                        val audioOutput by viewModel.audioOutput.collectAsStateWithLifecycle()
                         AudioSettingsScreen(
                             settings = settings,
                             audioOutput = audioOutput,
@@ -1478,6 +1491,13 @@ private fun MainScaffold(
                     }
 
                     val privacyComposable: @Composable () -> Unit = {
+                        val transactions by viewModel.transactions.collectAsStateWithLifecycle()
+                        val savedFiles by viewModel.savedFiles.collectAsStateWithLifecycle()
+                        val storageSizeLabel by viewModel.storageSizeLabel.collectAsStateWithLifecycle()
+                        val storageBreakdown by viewModel.storageBreakdown.collectAsStateWithLifecycle()
+                        val encryptionStatus by viewModel.encryptionStatus.collectAsStateWithLifecycle()
+                        val offlineVoiceStatus by viewModel.offlineVoiceStatus.collectAsStateWithLifecycle()
+                        val networkStatus by viewModel.networkStatus.collectAsStateWithLifecycle()
                         PrivacyScreen(
                             settings = settings,
                             transactionCount = transactions.size,
@@ -1524,6 +1544,10 @@ private fun MainScaffold(
                     composable("privacy") { privacyComposable() }
 
                     composable("backup-restore") {
+                        val transactions by viewModel.transactions.collectAsStateWithLifecycle()
+                        val savedFiles by viewModel.savedFiles.collectAsStateWithLifecycle()
+                        val storageSizeLabel by viewModel.storageSizeLabel.collectAsStateWithLifecycle()
+                        val storageBreakdown by viewModel.storageBreakdown.collectAsStateWithLifecycle()
                         BackupRestoreScreen(
                             transactions = transactions,
                             savedFiles = savedFiles,
@@ -1534,7 +1558,7 @@ private fun MainScaffold(
                             onBackupNow = { handleCreateBackupNow() },
                             onRestoreBackupFile = { promptRestoreBackup(it) },
                             onExportPdfAll = { label, list -> handleExportPdf(label, list) },
-                            onExportCsvAll = { handleExportCsv(it) },
+                            onExportCsvAll = { handleExportCsvTransactions(it) },
                             onRefreshSavedFiles = { viewModel.refreshSavedFiles() },
                             onOpenSavedFile = { handleOpenSavedFile(it) },
                             onDeleteSavedFile = { handleDeleteSavedFile(it) },
@@ -1569,6 +1593,7 @@ private fun MainScaffold(
                     }
 
                     composable("app-preferences") {
+                        val batteryExempt by viewModel.batteryExempt.collectAsStateWithLifecycle()
                         AppPreferencesScreen(
                             settings = settings,
                             listenerEnabled = listenerEnabled,
@@ -1587,6 +1612,7 @@ private fun MainScaffold(
                     }
 
                     composable("apps") {
+                        val customApps by viewModel.customApps.collectAsStateWithLifecycle()
                         AppControlsScreen(
                             settings = settings,
                             customApps = customApps,
@@ -1598,6 +1624,7 @@ private fun MainScaffold(
                     }
 
                     composable("payment-announcement") {
+                        val ttsVoices by viewModel.ttsVoices.collectAsStateWithLifecycle()
                         PaymentAnnouncementScreen(
                             settings = settings,
                             voices = ttsVoices,
@@ -1618,6 +1645,7 @@ private fun MainScaffold(
                     }
 
                     composable("team") {
+                        val staff by viewModel.staff.collectAsStateWithLifecycle()
                         Box(Modifier.fillMaxSize().statusBarsPadding()) {
                             TeamScreen(
                                 staff = staff,
@@ -1629,6 +1657,7 @@ private fun MainScaffold(
                     }
 
                     composable("update") {
+                        val networkStatus by viewModel.networkStatus.collectAsStateWithLifecycle()
                         UpdateScreen(
                             state = updateState,
                             installedVersion = viewModel.installedAppVersion(),

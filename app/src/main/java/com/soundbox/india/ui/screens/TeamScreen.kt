@@ -146,7 +146,7 @@ fun TeamScreen(
                 }
             }
         } else {
-            items(staff, key = { it.id }) { member ->
+            items(staff, key = { it.id }, contentType = { "staff_member" }) { member ->
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(

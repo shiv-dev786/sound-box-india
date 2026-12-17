@@ -7,25 +7,32 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import androidx.compose.runtime.Immutable
 import com.soundbox.india.core.common.AppLog
 import com.soundbox.india.core.model.VoiceGender
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 /** A selectable Android TTS voice for one language, as shown in the voice picker. */
+@Immutable
 data class TtsVoiceOption(
     val name: String,
     val label: String,
@@ -33,6 +40,7 @@ data class TtsVoiceOption(
     val isOffline: Boolean = true
 )
 
+@Immutable
 data class OfflineVoiceStatus(
     val engineReady: Boolean = false,
     val languageInstalledOffline: Boolean = false,
@@ -70,6 +78,9 @@ class TtsEngine(context: Context) {
     private val appContext = context.applicationContext
     @Volatile
     private var engine: TextToSpeech? = null
+    private val initStarted = AtomicBoolean(false)
+    @Volatile
+    private var isShutDown = false
     private val ready = CompletableDeferred<Boolean>()
     private var currentLocale: String? = null
     private val speakMutex = Mutex()
@@ -112,9 +123,18 @@ class TtsEngine(context: Context) {
     }.getOrNull()
 
     init {
+        runCatching {
+            Handler(Looper.getMainLooper()).post { ensureEngineStarted() }
+        }.onFailure {
+            ensureEngineStarted()
+        }
+    }
+
+    private fun ensureEngineStarted() {
+        if (isShutDown || !initStarted.compareAndSet(false, true)) return
         engine = runCatching {
             TextToSpeech(appContext) { status ->
-                val ok = status == TextToSpeech.SUCCESS
+                val ok = status == TextToSpeech.SUCCESS && !isShutDown
                 if (ok) {
                     runCatching {
                         speechAttributes?.let { attrs -> engine?.setAudioAttributes(attrs) }
@@ -123,7 +143,9 @@ class TtsEngine(context: Context) {
                     }
                     _initStatus.value = TtsInitStatus.READY
                 } else {
-                    AppLog.warn("tts", "TTS engine initialisation returned status $status")
+                    if (!isShutDown) {
+                        AppLog.warn("tts", "TTS engine initialisation returned status $status")
+                    }
                     _initStatus.value = TtsInitStatus.UNAVAILABLE
                 }
                 if (!ready.isCompleted) ready.complete(ok)
@@ -179,6 +201,9 @@ class TtsEngine(context: Context) {
         volumePercent: Int = 80,
         ultraLoudMode: Boolean = true
     ): SpeakOutcome = speakMutex.withLock {
+        if (!initStarted.get()) {
+            withContext(Dispatchers.Main.immediate) { ensureEngineStarted() }
+        }
         val initialized = withTimeoutOrNull(INIT_TIMEOUT_MS) { ready.await() } ?: false
         if (!initialized) {
             AppLog.warn("tts", "Engine not ready")
@@ -398,39 +423,49 @@ class TtsEngine(context: Context) {
     }
 
     suspend fun voicesFor(localeTag: String): List<TtsVoiceOption> {
+        if (!initStarted.get()) {
+            withContext(Dispatchers.Main.immediate) { ensureEngineStarted() }
+        }
         val initialized = withTimeoutOrNull(INIT_TIMEOUT_MS) { ready.await() } ?: false
         if (!initialized) return emptyList()
         val tts = engine ?: return emptyList()
         val wanted = runCatching { Locale.forLanguageTag(localeTag) }.getOrDefault(Locale.ENGLISH)
-        return runCatching {
-            tts.voices.orEmpty()
-                .filter { it.locale?.language == wanted.language }
-                .map { voice -> optionFor(voice) }
-                .distinctBy { it.name }
-                .sortedBy { it.label.lowercase(Locale.ROOT) }
-        }.onFailure { error ->
-            AppLog.warn("tts", "Could not enumerate TTS voices", error)
-        }.getOrDefault(emptyList())
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                tts.voices.orEmpty()
+                    .filter { it.locale?.language == wanted.language }
+                    .map { voice -> optionFor(voice) }
+                    .distinctBy { it.name }
+                    .sortedBy { it.label.lowercase(Locale.ROOT) }
+            }.onFailure { error ->
+                AppLog.warn("tts", "Could not enumerate TTS voices", error)
+            }.getOrDefault(emptyList())
+        }
     }
 
     suspend fun offlineVoiceStatus(localeTag: String): OfflineVoiceStatus {
+        if (!initStarted.get()) {
+            withContext(Dispatchers.Main.immediate) { ensureEngineStarted() }
+        }
         val initialized = withTimeoutOrNull(INIT_TIMEOUT_MS) { ready.await() } ?: false
         if (!initialized) return OfflineVoiceStatus(engineReady = false)
         val tts = engine ?: return OfflineVoiceStatus(engineReady = false)
         val wanted = runCatching { Locale.forLanguageTag(localeTag) }.getOrDefault(Locale.ENGLISH)
-        return runCatching {
-            val matching = tts.voices.orEmpty().filter { it.locale?.language == wanted.language }
-            val offlineCount = matching.count { !it.isNetworkConnectionRequired }
-            val onlineCount = matching.count { it.isNetworkConnectionRequired }
-            val langAvailability = tts.isLanguageAvailable(wanted)
-            val langReady = offlineCount > 0 || langAvailability >= TextToSpeech.LANG_AVAILABLE
-            OfflineVoiceStatus(
-                engineReady = true,
-                languageInstalledOffline = langReady,
-                offlineVoiceCount = offlineCount,
-                networkOnlyVoiceCount = onlineCount
-            )
-        }.getOrDefault(OfflineVoiceStatus(engineReady = true))
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val matching = tts.voices.orEmpty().filter { it.locale?.language == wanted.language }
+                val offlineCount = matching.count { !it.isNetworkConnectionRequired }
+                val onlineCount = matching.count { it.isNetworkConnectionRequired }
+                val langAvailability = tts.isLanguageAvailable(wanted)
+                val langReady = offlineCount > 0 || langAvailability >= TextToSpeech.LANG_AVAILABLE
+                OfflineVoiceStatus(
+                    engineReady = true,
+                    languageInstalledOffline = langReady,
+                    offlineVoiceCount = offlineCount,
+                    networkOnlyVoiceCount = onlineCount
+                )
+            }.getOrDefault(OfflineVoiceStatus(engineReady = true))
+        }
     }
 
     private fun optionFor(voice: Voice): TtsVoiceOption {
@@ -488,6 +523,8 @@ class TtsEngine(context: Context) {
     }
 
     fun shutdown() {
+        isShutDown = true
+        if (!ready.isCompleted) ready.complete(false)
         activeUtteranceId.set(null)
         abandonFocus()
         runCatching {

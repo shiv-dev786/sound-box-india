@@ -87,30 +87,29 @@ fun GlassCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val elevation = if (SoundboxTheme.colors.isDark) 0.dp else 2.dp
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (onClick != null && pressed) 0.985f else 1f,
-        animationSpec = spring(stiffness = 500f),
-        label = "card_press_scale"
-    )
-    Surface(
-        modifier = modifier
+    val surfaceModifier = if (onClick != null) {
+        val interactionSource = remember { MutableInteractionSource() }
+        val pressed by interactionSource.collectIsPressedAsState()
+        val scale by animateFloatAsState(
+            targetValue = if (pressed) 0.985f else 1f,
+            animationSpec = spring(stiffness = 500f),
+            label = "card_press_scale"
+        )
+        modifier
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .let {
-                if (onClick != null) {
-                    it.clickable(
-                        interactionSource = interactionSource,
-                        indication = androidx.compose.material3.ripple(),
-                        onClick = onClick
-                    )
-                } else {
-                    it
-                }
-            },
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick
+            )
+    } else {
+        modifier
+    }
+    Surface(
+        modifier = surfaceModifier,
         shape = shape,
         color = containerColor,
         shadowElevation = elevation,

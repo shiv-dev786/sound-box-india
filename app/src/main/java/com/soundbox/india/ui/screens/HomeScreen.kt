@@ -109,6 +109,8 @@ fun HomeScreen(
         }
     }
     val summary = remember(todayTransactions) { Analytics.summary(todayTransactions) }
+    val summaryTotalText = remember(summary) { Formatters.money(summary.total) }
+    val summaryAverageText = remember(summary) { Formatters.money(summary.average) }
     val hourlyTrend = remember(todayTransactions) { Analytics.hourlyTrendToday(todayTransactions) }
 
     val activeShopName = settings.shopName.ifBlank { settings.profileName }
@@ -152,9 +154,9 @@ fun HomeScreen(
             // 3. Today's Collection Emerald/Teal Hero Card
             item(key = "home_hero_card") {
                 HeroCollectionCard(
-                    totalText = Formatters.money(summary.total),
+                    totalText = summaryTotalText,
                     paymentCount = summary.count,
-                    averageText = Formatters.money(summary.average),
+                    averageText = summaryAverageText,
                     hourlyTrend = hourlyTrend,
                     isLive = isLive,
                     isHindiUi = isHindiUi,
@@ -338,7 +340,11 @@ fun HomeScreen(
                     }
                 }
             } else {
-                items(recentTransactions, key = { "home_tx_${it.id}_${it.transactionId}" }) { tx ->
+                items(
+                    items = recentTransactions,
+                    key = { "home_tx_${it.id}_${it.transactionId}" },
+                    contentType = { "home_tx_row" }
+                ) { tx ->
                     HomePaymentRow(
                         transaction = tx,
                         use24HourTime = settings.use24HourTime,

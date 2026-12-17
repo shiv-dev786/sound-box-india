@@ -21,7 +21,9 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -29,9 +31,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,6 +46,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.soundbox.india.domain.UpiQrGenerator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.soundbox.india.ui.theme.CardBorder
 import com.soundbox.india.ui.theme.EmeraldBorder
 import com.soundbox.india.ui.theme.EmeraldGreen
@@ -147,22 +151,30 @@ fun MyQrCodeDialog(
 ) {
     val palette = SoundboxTheme.colors
     val cleanedSavedUpi = upiId.trim()
-    var editing by remember(cleanedSavedUpi) { mutableStateOf(!UpiQrGenerator.isValidUpiId(cleanedSavedUpi)) }
+    val hasValidSavedUpi = UpiQrGenerator.isValidUpiId(cleanedSavedUpi)
+    var editing by remember(cleanedSavedUpi) { mutableStateOf(!hasValidSavedUpi) }
     var draftUpi by remember(cleanedSavedUpi) { mutableStateOf(cleanedSavedUpi) }
 
     val trimmedDraft = draftUpi.trim()
     val validUpi = UpiQrGenerator.isValidUpiId(trimmedDraft)
     val showValidationError = draftUpi.isNotBlank() && !validUpi
 
-    val qrBitmap = remember(cleanedSavedUpi, shopName) {
-        if (UpiQrGenerator.isValidUpiId(cleanedSavedUpi)) {
-            UpiQrGenerator.generateBitmap(cleanedSavedUpi, shopName, 640)
-        } else {
-            null
-        }
+    val cachedQr = remember(cleanedSavedUpi, shopName, hasValidSavedUpi) {
+        if (hasValidSavedUpi) UpiQrGenerator.cachedBitmap(cleanedSavedUpi, shopName, 640) else null
     }
-    DisposableEffect(qrBitmap) {
-        onDispose { qrBitmap?.recycle() }
+    val qrBitmap by produceState(
+        initialValue = cachedQr,
+        key1 = cleanedSavedUpi,
+        key2 = shopName,
+        key3 = hasValidSavedUpi
+    ) {
+        value = if (!hasValidSavedUpi) {
+            null
+        } else {
+            cachedQr ?: withContext(Dispatchers.Default) {
+                UpiQrGenerator.generateBitmap(cleanedSavedUpi, shopName, 640)
+            }
+        }
     }
 
     AlertDialog(
@@ -198,7 +210,7 @@ fun MyQrCodeDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (editing || qrBitmap == null) {
+                if (editing || !hasValidSavedUpi) {
                     Text(
                         text = "Enter your own UPI ID (username@bankhandle) to generate a universal NPCI-compliant QR code. Payments go 100% directly to your bank account.",
                         style = MaterialTheme.typography.bodySmall,
@@ -288,15 +300,31 @@ fun MyQrCodeDialog(
                                     color = Color.White,
                                     border = BorderStroke(1.5.dp, CardBorder)
                                 ) {
-                                    Image(
-                                        bitmap = qrBitmap.asImageBitmap(),
-                                        contentDescription = "High-contrast NPCI UPI QR code",
-                                        modifier = Modifier
-                                            .size(216.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(Color.White)
-                                            .padding(4.dp)
-                                    )
+                                    val renderedQr = qrBitmap
+                                    if (renderedQr != null) {
+                                        Image(
+                                            bitmap = renderedQr.asImageBitmap(),
+                                            contentDescription = "High-contrast NPCI UPI QR code",
+                                            modifier = Modifier
+                                                .size(216.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color.White)
+                                                .padding(4.dp)
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(216.dp)
+                                                .padding(4.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = palette.emerald,
+                                                strokeWidth = 3.dp,
+                                                modifier = Modifier.size(32.dp)
+                                            )
+                                        }
+                                    }
                                 }
                                 Spacer(Modifier.height(10.dp))
                                 Surface(

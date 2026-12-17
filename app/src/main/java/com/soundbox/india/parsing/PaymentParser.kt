@@ -15,51 +15,79 @@ data class ParsedPayment(
     val referenceId: String? = null
 )
 
-class PaymentParser(private val config: ParsingConfig) {
+class PaymentParser(private val configLoader: () -> ParsingConfig) {
 
-    private val templatePackages: Set<String> =
+    constructor(config: ParsingConfig) : this({ config })
+
+    private val config: ParsingConfig by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        configLoader()
+    }
+
+    private val templatePackages: Set<String> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         config.templates.flatMap { it.packages }.toSet()
+    }
 
-    private val builtInPackages: Set<String> =
+    private val builtInPackages: Set<String> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         DefaultUpiApps.apps.flatMap { it.packages }.toSet() + templatePackages
+    }
 
-    private val spamMatchers: List<Regex> = config.spamKeywords
-        .map { it.trim().lowercase(Locale.ROOT) }
-        .filter { it.isNotEmpty() }
-        .map { keyword -> buildKeywordRegex(keyword) }
+    private val spamMatchers: List<Regex> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        config.spamKeywords
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .map { keyword -> buildKeywordRegex(keyword) }
+    }
 
-    private val hardSecuritySpamMatchers: List<Regex> = HARD_SECURITY_SPAM
-        .map { keyword -> buildKeywordRegex(keyword) }
+    private val hardSecuritySpamMatchers: List<Regex> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        HARD_SECURITY_SPAM.map { keyword -> buildKeywordRegex(keyword) }
+    }
 
-    private val currencyAmount = Regex(
-        "(?:₹|rs\\.?|inr)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?",
-        RegexOption.IGNORE_CASE
-    )
+    private val currencyAmount: Regex by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        Regex(
+            "(?:₹|rs\\.?|inr)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?",
+            RegexOption.IGNORE_CASE
+        )
+    }
 
-    private val receivedAmount = Regex(
-        "(?:received|credited|deposited|added|paid\\s+you|sent\\s+you|you\\s+got)" +
-            "(?:\\s+(?:with|by|of|payment\\s+of|a\\s+payment\\s+of|money\\s+of))?" +
-            "\\s+(?:rs\\.?|inr|₹)?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?",
-        RegexOption.IGNORE_CASE
-    )
+    private val receivedAmount: Regex by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        Regex(
+            "(?:received|credited|deposited|added|paid\\s+you|sent\\s+you|you\\s+got)" +
+                "(?:\\s+(?:with|by|of|payment\\s+of|a\\s+payment\\s+of|money\\s+of))?" +
+                "\\s+(?:rs\\.?|inr|₹)?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?",
+            RegexOption.IGNORE_CASE
+        )
+    }
 
     /** Amount followed shortly by a credit word, e.g. "₹500 credited to your account" or "₹500 प्राप्त हुए". */
-    private val amountBeforeCredit = Regex(
-        "(?:₹|rs\\.?|inr)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?[^.;]{0,48}?" +
-            "(?:credited|received|deposited|प्राप्त|जमा|பெற்ற|లభించ|ಪಡೆದ|পেয়েছেন)",
-        RegexOption.IGNORE_CASE
-    )
+    private val amountBeforeCredit: Regex by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        Regex(
+            "(?:₹|rs\\.?|inr)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*/-)?[^.;]{0,48}?" +
+                "(?:credited|received|deposited|प्राप्त|जमा|பெற்ற|లభించ|ಪಡೆದ|পেয়েছেন)",
+            RegexOption.IGNORE_CASE
+        )
+    }
 
     /** Amount written with its unit but no symbol, e.g. "500 रुपये प्राप्त हुए" / "500 rupees received". */
-    private val amountWithUnit = Regex(
-        "([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s*(?:रुपये|रुपया|रुपियों|rupees|rupaye)",
-        RegexOption.IGNORE_CASE
-    )
+    private val amountWithUnit: Regex by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        Regex(
+            "([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s*(?:रुपये|रुपया|रुपियों|rupees|rupaye)",
+            RegexOption.IGNORE_CASE
+        )
+    }
 
-    private val payerPatterns = listOf(
-        Regex("(?:from|by)\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,45})", RegexOption.IGNORE_CASE),
-        Regex("([\\p{L}][\\p{L}\\p{N} .&'-]{1,45})\\s+(?:has sent|sent you|paid you|sent\\s+(?:₹|rs\\.?|inr))", RegexOption.IGNORE_CASE)
-    )
+    private val payerPatterns: List<Regex> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        listOf(
+            Regex("(?:from|by)\\s+([\\p{L}][\\p{L}\\p{N} .&'-]{1,45})", RegexOption.IGNORE_CASE),
+            Regex("([\\p{L}][\\p{L}\\p{N} .&'-]{1,45})\\s+(?:has sent|sent you|paid you|sent\\s+(?:₹|rs\\.?|inr))", RegexOption.IGNORE_CASE)
+        )
+    }
+
+    /** Pre-warms parsing templates and regex matchers on a background thread at startup. */
+    fun warmUp() {
+        builtInPackages
+        spamMatchers
+        hardSecuritySpamMatchers
+    }
 
     fun isSupported(packageName: String, customPackages: Set<String>): Boolean =
         packageName in builtInPackages || packageName in customPackages

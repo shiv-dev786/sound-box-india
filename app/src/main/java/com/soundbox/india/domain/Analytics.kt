@@ -1,10 +1,12 @@
 package com.soundbox.india.domain
 
+import androidx.compose.runtime.Immutable
 import com.soundbox.india.core.common.Formatters
 import com.soundbox.india.core.model.Transaction
 import java.math.BigDecimal
 import java.math.RoundingMode
 
+@Immutable
 data class PeriodSummary(
     val total: BigDecimal,
     val count: Int,
@@ -12,12 +14,14 @@ data class PeriodSummary(
     val largest: BigDecimal
 )
 
+@Immutable
 data class DailyTotal(
     val dayStart: Long,
     val total: BigDecimal,
     val count: Int
 )
 
+@Immutable
 data class AppTotal(
     val appName: String,
     val total: BigDecimal,

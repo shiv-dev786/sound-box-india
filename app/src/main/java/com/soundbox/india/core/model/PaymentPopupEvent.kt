@@ -1,11 +1,13 @@
 package com.soundbox.india.core.model
 
+import androidx.compose.runtime.Immutable
 import java.math.BigDecimal
 
 /**
  * Represents a real incoming UPI payment event displayed on the full-screen payment pop-up.
  * Contains strictly parsed runtime notification values — never hardcoded or sample records.
  */
+@Immutable
 data class PaymentPopupEvent(
     val eventId: String,
     val amount: BigDecimal,

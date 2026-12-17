@@ -137,7 +137,7 @@ fun AppControlsScreen(
                     }
                 }
             } else {
-                items(customApps, key = { it.packageName }) { app ->
+                items(customApps, key = { it.packageName }, contentType = { "custom_app" }) { app ->
                     GlassCard(contentPadding = 12.dp) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),

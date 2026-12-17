@@ -1,8 +1,6 @@
 # Standard ProGuard/R8 rules for Sound Box India (com.soundbox.india).
 # Preserves readable stack traces and Android/Room/Compose runtime entry points.
 -keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod,Exceptions
--keepparameternames
--keepnames class com.soundbox.india.** { *; }
 
 # Android entry points (Application, Activities, Services, BroadcastReceivers)
 -keep public class com.soundbox.india.SoundboxApp { *; }
@@ -20,6 +18,10 @@
     public static int i(...);
     public static int w(...);
 }
+-assumenosideeffects class com.soundbox.india.core.common.AppLog {
+    public final void warn(...);
+    public static void warn$default(...);
+}
 
 # ViewModel & AndroidViewModel constructors
 -keepclassmembers class * extends androidx.lifecycle.AndroidViewModel {
@@ -36,9 +38,8 @@
 -keep class * extends androidx.room.RoomDatabase_Impl { *; }
 -dontwarn androidx.room.paging.**
 
-# Persisted enums (Enum.valueOf)
--keep enum com.soundbox.india.core.model.ThemeMode { *; }
--keep enum com.soundbox.india.core.model.TransactionSource { *; }
+# Persisted enums (Enum.valueOf / serialized names)
+-keep enum com.soundbox.india.core.model.** { *; }
 -keepclassmembers enum * {
     public static **[] values();
     public static ** valueOf(java.lang.String);

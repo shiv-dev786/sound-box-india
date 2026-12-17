@@ -8,6 +8,7 @@ import com.soundbox.india.core.common.Formatters
 import com.soundbox.india.core.model.Transaction
 import com.soundbox.india.data.LocalStorageManager
 import com.soundbox.india.data.SavedLocalFile
+import com.soundbox.india.domain.Analytics
 import com.soundbox.india.domain.PdfReportGenerator
 import com.soundbox.india.domain.UpiQrGenerator
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +42,17 @@ internal suspend fun exportPdfReport(
         AppLog.warn("pdf", "PDF generation failed", error)
         Toast.makeText(context, "Could not create encrypted PDF report", Toast.LENGTH_SHORT).show()
     }
+}
+
+internal suspend fun exportCsvTransactions(
+    context: Context,
+    transactions: List<Transaction>,
+    onSaved: () -> Unit = {}
+) {
+    val csv = withContext(Dispatchers.Default) {
+        Analytics.csv(transactions)
+    }
+    exportCsvReport(context = context, csv = csv, onSaved = onSaved)
 }
 
 internal suspend fun exportCsvReport(

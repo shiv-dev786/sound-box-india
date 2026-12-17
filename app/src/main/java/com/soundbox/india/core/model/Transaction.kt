@@ -1,5 +1,6 @@
 package com.soundbox.india.core.model
 
+import androidx.compose.runtime.Immutable
 import java.math.BigDecimal
 
 enum class TransactionSource(val label: String) {
@@ -26,6 +27,7 @@ enum class AnnouncementStatus(val label: String) {
     SKIPPED("Skipped")
 }
 
+@Immutable
 data class Transaction(
     val id: Long,
     val transactionId: String,
