@@ -1,7 +1,5 @@
 package com.soundbox.india.update
 
-import java.io.File
-
 /** Runtime version read from Android PackageManager (`PackageInfoCompat.getLongVersionCode`). */
 data class InstalledAppVersion(
     val versionName: String,
@@ -35,11 +33,7 @@ enum class UpdateFailureKind {
     NETWORK_ERROR,
     API_UNAVAILABLE,
     ASSET_MISSING,
-    INSUFFICIENT_STORAGE,
-    VERIFICATION_FAILED,
-    SIGNATURE_MISMATCH,
-    USER_CANCELLED,
-    INSTALL_FAILED
+    VERIFICATION_FAILED
 }
 
 sealed interface UpdateState {
@@ -64,43 +58,10 @@ sealed interface UpdateState {
         val installedVersionName: String = ""
     ) : UpdateState
 
-    data class Downloading(
-        val release: ReleaseInfo,
-        val bytesDownloaded: Long,
-        val totalBytes: Long,
-        val progressPercent: Int
-    ) : UpdateState
-
-    data class Verifying(
-        val release: ReleaseInfo,
-        val apkFile: File
-    ) : UpdateState
-
-    data class ReadyToInstall(
-        val release: ReleaseInfo,
-        val apkFile: File,
-        val verifiedInfo: ApkVerifier.ApkInfo
-    ) : UpdateState
-
-    data class PermissionRequired(
-        val release: ReleaseInfo,
-        val apkFile: File,
-        val verifiedInfo: ApkVerifier.ApkInfo
-    ) : UpdateState
-
-    data class Installing(
-        val release: ReleaseInfo
-    ) : UpdateState
-
-    data class Installed(
-        val release: ReleaseInfo
-    ) : UpdateState
-
     data class Failed(
         val message: String,
         val release: ReleaseInfo? = null,
-        val kind: UpdateFailureKind = UpdateFailureKind.NETWORK_ERROR,
-        val verifiedReadyApk: ReadyToInstall? = null
+        val kind: UpdateFailureKind = UpdateFailureKind.NETWORK_ERROR
     ) : UpdateState
 }
 

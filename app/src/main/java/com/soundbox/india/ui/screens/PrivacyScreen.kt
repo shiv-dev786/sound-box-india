@@ -28,13 +28,18 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.ScreenshotMonitor
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,8 +67,12 @@ import com.soundbox.india.core.common.Formatters
 import com.soundbox.india.core.model.AppLockTimeout
 import com.soundbox.india.core.model.AppSettings
 import com.soundbox.india.core.model.UiLanguage
+import com.soundbox.india.core.network.NetworkStatus
+import com.soundbox.india.core.security.EncryptionStatus
 import com.soundbox.india.data.LocalStorageManager
 import com.soundbox.india.data.SavedLocalFile
+import com.soundbox.india.data.StorageBreakdown
+import com.soundbox.india.tts.OfflineVoiceStatus
 import com.soundbox.india.ui.components.ConfirmDialog
 import com.soundbox.india.ui.components.GlassCard
 import com.soundbox.india.ui.components.NeonSwitch
@@ -75,8 +84,8 @@ import com.soundbox.india.ui.theme.SoundboxTheme
 
 /**
  * Privacy & Security screen matching the clean Sound Box India fintech layout:
- * Emerald shield banner, App Lock + AES-256-GCM + Encrypted Backup indicators,
- * Backup / Restore picker / Clear Data actions, and Privacy Policy dialog.
+ * Emerald shield banner, App Lock, Screen Privacy (`FLAG_SECURE`), Lockscreen Redaction,
+ * verified AES-256-GCM status, Strict Offline Mode, Storage Breakdown, and Clear Data actions.
  */
 @Composable
 fun PrivacyScreen(
@@ -91,7 +100,20 @@ fun PrivacyScreen(
     onRestoreBackupFile: (SavedLocalFile) -> Unit,
     onClearTransactionHistory: () -> Unit,
     onClearAlertHistory: () -> Unit,
-    onResetApp: () -> Unit
+    onResetApp: () -> Unit,
+    encryptionStatus: EncryptionStatus = EncryptionStatus(
+        verifiedReady = true,
+        hardwareBacked = false,
+        fallbackActive = false
+    ),
+    storageBreakdown: StorageBreakdown = StorageBreakdown(),
+    networkStatus: NetworkStatus = NetworkStatus(),
+    offlineVoiceStatus: OfflineVoiceStatus = OfflineVoiceStatus(),
+    onToggleScreenPrivacy: (Boolean) -> Unit = {},
+    onToggleHideLockscreenAmounts: (Boolean) -> Unit = {},
+    onToggleOfflineModeOnly: (Boolean) -> Unit = {},
+    onClearCache: () -> Unit = {},
+    onClearDownloadedUpdates: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val palette = SoundboxTheme.colors
@@ -103,6 +125,8 @@ fun PrivacyScreen(
 
     var showRestorePicker by remember { mutableStateOf(false) }
     var showClearOptions by remember { mutableStateOf(false) }
+    var confirmClearCache by remember { mutableStateOf(false) }
+    var confirmClearUpdates by remember { mutableStateOf(false) }
     var confirmClearTx by remember { mutableStateOf(false) }
     var confirmClearAlerts by remember { mutableStateOf(false) }
     var confirmResetAll by remember { mutableStateOf(false) }
@@ -149,7 +173,8 @@ fun PrivacyScreen(
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
-                    .navigationBarsPadding(),
+                    .navigationBarsPadding()
+                    .testTag("privacy_list"),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -287,19 +312,122 @@ fun PrivacyScreen(
 
                             HorizontalDivider(color = palette.cardBorder, modifier = Modifier.padding(vertical = 12.dp))
 
+                            PrivacyToggleLine(
+                                icon = Icons.Filled.ScreenshotMonitor,
+                                checked = settings.screenPrivacyEnabled,
+                                title = if (isHindiUi) "रीसेंट ऐप्स व स्क्रीनशॉट गोपनीयता" else "Screen & Recents Privacy",
+                                subtitle = if (isHindiUi) "रीसेंट ऐप्स प्रिव्यू, स्क्रीन रिकॉर्डिंग और वर्चुअल डिस्प्ले पर स्क्रीन छिपाएं" else "Hide amounts in Recents, block screenshots & screen mirroring",
+                                onCheckedChange = onToggleScreenPrivacy,
+                                testTag = "privacy_screen_privacy_switch"
+                            )
+
+                            HorizontalDivider(color = palette.cardBorder, modifier = Modifier.padding(vertical = 12.dp))
+
+                            PrivacyToggleLine(
+                                icon = Icons.Filled.NotificationsOff,
+                                checked = settings.hideLockscreenAmounts,
+                                title = if (isHindiUi) "लॉकस्क्रीन नोटिफिकेशन गोपनीयता" else "Hide Amounts on Lockscreen",
+                                subtitle = if (isHindiUi) "लॉक स्क्रीन पर भुगतान राशि और नाम छिपाएं" else "Mask payment amounts and payer names while locked",
+                                onCheckedChange = onToggleHideLockscreenAmounts,
+                                testTag = "privacy_lockscreen_privacy_switch"
+                            )
+
+                            HorizontalDivider(color = palette.cardBorder, modifier = Modifier.padding(vertical = 12.dp))
+
+                            PrivacyToggleLine(
+                                icon = Icons.Filled.CloudOff,
+                                checked = settings.offlineModeOnly,
+                                title = if (isHindiUi) "पूर्ण ऑफ़लाइन मोड (Strict Offline)" else "Strict Offline Mode",
+                                subtitle = if (isHindiUi) "अपडेट चेक सहित सभी नेटवर्क अनुरोध बंद रखें" else "Block all optional network requests (including update checks)",
+                                onCheckedChange = onToggleOfflineModeOnly,
+                                testTag = "privacy_offline_mode_switch"
+                            )
+
+                            HorizontalDivider(color = palette.cardBorder, modifier = Modifier.padding(vertical = 12.dp))
+
                             SecurityStatusLine(
                                 icon = Icons.Filled.Lock,
                                 title = "AES-256-GCM Encryption",
-                                subtitle = "Android Keystore active for local storage"
+                                subtitle = when {
+                                    encryptionStatus.verifiedReady && encryptionStatus.hardwareBacked ->
+                                        "Verified hardware-backed Android Keystore active"
+                                    encryptionStatus.verifiedReady ->
+                                        "Verified Android Keystore active for local storage"
+                                    else ->
+                                        "Keystore verification unavailable — plaintext writes blocked"
+                                },
+                                verified = encryptionStatus.verifiedReady,
+                                statusTag = "privacy_encryption_status_line"
                             )
 
                             HorizontalDivider(color = palette.cardBorder, modifier = Modifier.padding(vertical = 12.dp))
 
                             SecurityStatusLine(
                                 icon = Icons.Filled.VerifiedUser,
-                                title = "Encrypted Backup",
-                                subtitle = "Backups in Documents/SoundBoxIndia/ use AES-256"
+                                title = "Encrypted Backup & Offline Voice",
+                                subtitle = buildString {
+                                    append("Backups use AES-256-GCM (.enc / .sbx) • ")
+                                    append(
+                                        if (offlineVoiceStatus.languageInstalledOffline) {
+                                            "Offline voice ready"
+                                        } else {
+                                            "Voice check pending"
+                                        }
+                                    )
+                                    append(" • ")
+                                    append(if (settings.offlineModeOnly) "Strict Offline" else networkStatus.transportLabel)
+                                },
+                                verified = encryptionStatus.verifiedReady,
+                                statusTag = "privacy_offline_voice_status_line"
                             )
+                        }
+                    }
+                }
+
+                // Local Storage Usage Breakdown Card
+                item(key = "privacy_storage_breakdown") {
+                    GlassCard(contentPadding = 16.dp, modifier = Modifier.testTag("privacy_storage_card")) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconBox(
+                                icon = Icons.Filled.Storage,
+                                tint = if (storageBreakdown.isLowStorage) palette.saffron else palette.infoText,
+                                bg = if (storageBreakdown.isLowStorage) palette.saffronSoft else palette.infoBg
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isHindiUi) "स्थानीय डिवाइस स्टोरेज" else "Local Device Storage",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = "Ledger: ${LocalStorageManager.formatFileSize(storageBreakdown.databaseBytes)} • Settings: ${LocalStorageManager.formatFileSize(storageBreakdown.settingsBytes)} • Cache: ${LocalStorageManager.formatFileSize(storageBreakdown.cacheBytes)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textSecondary
+                                )
+                                Text(
+                                    text = "Updates: ${LocalStorageManager.formatFileSize(storageBreakdown.updatesBytes)} • Saved Docs (${storageBreakdown.exportedFileCount}): ${LocalStorageManager.formatFileSize(storageBreakdown.exportedDocsBytes)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textSecondary
+                                )
+                            }
+                        }
+                        if (storageBreakdown.isLowStorage) {
+                            Spacer(Modifier.height(10.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = palette.saffronSoft,
+                                border = BorderStroke(1.dp, palette.saffronBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Low device storage (${LocalStorageManager.formatFileSize(storageBreakdown.availableDiskBytes)} free). Clear cache or downloaded updates to prevent backup write errors.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textPrimary,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -453,6 +581,22 @@ fun PrivacyScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ClearOptionTile(
+                        title = "Clear Cache",
+                        subtitle = "Removes ${LocalStorageManager.formatFileSize(storageBreakdown.cacheBytes)} temporary preview/share files; keeps all records",
+                        onClick = {
+                            showClearOptions = false
+                            confirmClearCache = true
+                        }
+                    )
+                    ClearOptionTile(
+                        title = "Clear Legacy Update Cache",
+                        subtitle = "Removes ${LocalStorageManager.formatFileSize(storageBreakdown.updatesBytes)} legacy update cache files",
+                        onClick = {
+                            showClearOptions = false
+                            confirmClearUpdates = true
+                        }
+                    )
+                    ClearOptionTile(
                         title = "Clear Transaction History",
                         subtitle = "Removes $transactionCount saved payments; keeps settings",
                         onClick = {
@@ -470,7 +614,7 @@ fun PrivacyScreen(
                     )
                     ClearOptionTile(
                         title = "Reset App Completely",
-                        subtitle = "Erases all history, staff, custom apps, and settings",
+                        subtitle = "Erases all history, staff, custom apps, cache, updates, and settings",
                         isDanger = true,
                         onClick = {
                             showClearOptions = false
@@ -484,6 +628,26 @@ fun PrivacyScreen(
                     Text("Cancel", color = palette.textSecondary)
                 }
             }
+        )
+    }
+
+    if (confirmClearCache) {
+        ConfirmDialog(
+            title = "Clear app cache?",
+            message = "Deletes ${LocalStorageManager.formatFileSize(storageBreakdown.cacheBytes)} of temporary report share previews and cache files. Your saved ledger and settings remain untouched.",
+            confirmLabel = "Clear Cache",
+            onConfirm = onClearCache,
+            onDismiss = { confirmClearCache = false }
+        )
+    }
+
+    if (confirmClearUpdates) {
+        ConfirmDialog(
+            title = "Clear legacy update cache?",
+            message = "Deletes ${LocalStorageManager.formatFileSize(storageBreakdown.updatesBytes)} of legacy update files from private app storage.",
+            confirmLabel = "Delete Files",
+            onConfirm = onClearDownloadedUpdates,
+            onDismiss = { confirmClearUpdates = false }
         )
     }
 
@@ -510,7 +674,7 @@ fun PrivacyScreen(
     if (confirmResetAll) {
         ConfirmDialog(
             title = "Reset Sound Box India?",
-            message = "All local payments, custom apps, team list, and settings will be wiped.",
+            message = "All local payments, custom apps, team list, cache, downloaded updates, and settings will be wiped.",
             confirmLabel = "Reset All",
             onConfirm = onResetApp,
             onDismiss = { confirmResetAll = false }
@@ -552,17 +716,65 @@ private fun IconBox(icon: ImageVector, tint: Color, bg: Color) {
 }
 
 @Composable
-private fun SecurityStatusLine(
+private fun PrivacyToggleLine(
     icon: ImageVector,
+    checked: Boolean,
     title: String,
-    subtitle: String
+    subtitle: String,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
 ) {
     val palette = SoundboxTheme.colors
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconBox(icon = icon, tint = palette.emeraldBright, bg = palette.emeraldSoft)
+        IconBox(
+            icon = icon,
+            tint = if (checked) palette.emeraldBright else palette.textSecondary,
+            bg = if (checked) palette.emeraldSoft else palette.surfaceMuted
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary
+            )
+        }
+        Box(Modifier.testTag(testTag)) {
+            NeonSwitch(
+                checked = checked,
+                onCheckedChange = onCheckedChange
+            )
+        }
+    }
+}
+
+@Composable
+private fun SecurityStatusLine(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    verified: Boolean = true,
+    statusTag: String = "security_status_line"
+) {
+    val palette = SoundboxTheme.colors
+    val tint = if (verified) palette.emeraldBright else palette.saffron
+    val bg = if (verified) palette.emeraldSoft else palette.saffronSoft
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(statusTag),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconBox(icon = icon, tint = tint, bg = bg)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -578,9 +790,9 @@ private fun SecurityStatusLine(
             )
         }
         Icon(
-            imageVector = Icons.Filled.CheckCircle,
-            contentDescription = "Active",
-            tint = palette.emeraldBright,
+            imageVector = if (verified) Icons.Filled.CheckCircle else Icons.Filled.WarningAmber,
+            contentDescription = if (verified) "Verified active" else "Verification warning",
+            tint = tint,
             modifier = Modifier.size(22.dp)
         )
     }

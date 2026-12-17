@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,13 +13,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import com.soundbox.india.core.common.AppLog
 import com.soundbox.india.core.model.Language
 import com.soundbox.india.core.model.PaymentPopupEvent
 import com.soundbox.india.core.model.PopupAutoDismiss
+import com.soundbox.india.core.model.ThemeMode
+import com.soundbox.india.core.theme.ThemeManager
 import com.soundbox.india.detection.PaymentPopupNotifier
 import com.soundbox.india.ui.screens.PaymentReceivedPopup
 import com.soundbox.india.ui.theme.SoundboxTheme
+import kotlinx.coroutines.launch
 import java.math.BigDecimal
 
 /**
@@ -33,9 +38,27 @@ class PaymentPopupActivity : FragmentActivity() {
 
     private var popupEvent by mutableStateOf<PaymentPopupEvent?>(null)
     private var autoDismissSeconds by mutableIntStateOf(PopupAutoDismiss.FIFTEEN_SECONDS.seconds)
+    private var themeMode by mutableStateOf(ThemeMode.LIGHT)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        themeMode = ThemeManager.currentTheme(this)
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+            val currentSettings = runCatching {
+                (application as? SoundboxApp)?.container?.settings?.current()
+            }.getOrNull()
+            if (currentSettings != null) {
+                themeMode = currentSettings.theme
+            }
+            val enforceSecure = currentSettings != null &&
+                (currentSettings.screenPrivacyEnabled || currentSettings.appLockEnabled)
+            if (enforceSecure) {
+                window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+
         runCatching {
             enableEdgeToEdge(
                 statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -59,7 +82,7 @@ class PaymentPopupActivity : FragmentActivity() {
         setContent {
             val current = popupEvent
             if (current != null) {
-                SoundboxTheme {
+                SoundboxTheme(themeMode = themeMode) {
                     PaymentReceivedPopup(
                         event = current,
                         autoDismissSeconds = autoDismissSeconds,

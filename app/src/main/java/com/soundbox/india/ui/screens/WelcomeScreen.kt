@@ -74,11 +74,11 @@ fun WelcomeScreen(
     onStartClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val entranceProgress = remember { Animatable(0f) }
+    val entranceProgress = remember { Animatable(0.96f) }
     LaunchedEffect(Unit) {
         entranceProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
         )
     }
 
@@ -154,9 +154,7 @@ fun WelcomeScreen(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .graphicsLayer {
-                    val t = entranceProgress.value
-                    alpha = t
-                    val s = 0.94f + 0.06f * t
+                    val s = entranceProgress.value
                     scaleX = s
                     scaleY = s
                 },

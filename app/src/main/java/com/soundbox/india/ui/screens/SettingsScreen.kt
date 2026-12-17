@@ -3,6 +3,7 @@ package com.soundbox.india.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,18 +26,29 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,7 +61,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.soundbox.india.BuildConfig
 import com.soundbox.india.core.model.AppSettings
+import com.soundbox.india.core.model.ThemeMode
 import com.soundbox.india.core.model.UiLanguage
+import com.soundbox.india.core.network.NetworkStatus
 import com.soundbox.india.ui.components.GlassCard
 import com.soundbox.india.ui.components.StatusDot
 import com.soundbox.india.ui.theme.NavyDeep
@@ -82,13 +96,16 @@ fun SettingsScreen(
     onOpenQrManagement: () -> Unit,
     onOpenPrivacySecurity: () -> Unit,
     onOpenBackupRestore: () -> Unit,
-    onOpenAbout: () -> Unit
+    onOpenAbout: () -> Unit,
+    onSelectTheme: (ThemeMode) -> Unit = {},
+    networkStatus: NetworkStatus = NetworkStatus()
 ) {
     BackHandler(onBack = onBack)
     val palette = SoundboxTheme.colors
     val isHindiUi = settings.uiLanguage == UiLanguage.HINDI
     val activeShop = settings.shopName.ifBlank { settings.profileName }
     val soundActive = listenerEnabled && settings.alertsEnabled && !settings.muted
+    var showThemeDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -124,8 +141,30 @@ fun SettingsScreen(
                     text = if (isHindiUi) "सेटिंग्स" else "Settings",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    color = Color.White,
+                    modifier = Modifier.weight(1f)
                 )
+                val badgeText = when {
+                    settings.offlineModeOnly -> if (isHindiUi) "ऑफलाइन लॉक" else "Strict Offline"
+                    networkStatus.isOnline -> networkStatus.transportLabel
+                    else -> if (isHindiUi) "ऑफलाइन" else "Offline"
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                    modifier = Modifier
+                        .padding(end = 8.dp)
+                        .testTag("settings_network_badge")
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
             }
 
             LazyColumn(
@@ -325,6 +364,21 @@ fun SettingsScreen(
                     )
                 }
 
+                // Theme selector (Light Mode / Dark Mode / System Default)
+                item(key = "cat_theme") {
+                    val activeModeLabel = themeModeDisplayName(settings.theme)
+                    SettingsHubRow(
+                        icon = Icons.Filled.Palette,
+                        iconTint = palette.saffron,
+                        badgeBg = palette.saffronSoft,
+                        title = "Theme",
+                        subtitle = "Choose your preferred appearance.",
+                        trailingBadge = activeModeLabel,
+                        onClick = { showThemeDialog = true },
+                        testTag = "settings_cat_theme"
+                    )
+                }
+
                 // 9. About Sound Box India
                 item(key = "cat_about") {
                     SettingsHubRow(
@@ -356,6 +410,130 @@ fun SettingsScreen(
             }
         }
     }
+
+    if (showThemeDialog) {
+        ThemeSelectionDialog(
+            selectedMode = settings.theme,
+            onSelectMode = { mode ->
+                onSelectTheme(mode)
+                showThemeDialog = false
+            },
+            onDismiss = { showThemeDialog = false }
+        )
+    }
+}
+
+@Composable
+fun ThemeSelectionDialog(
+    selectedMode: ThemeMode,
+    onSelectMode: (ThemeMode) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = SoundboxTheme.colors
+    val options = listOf(
+        Triple(ThemeMode.LIGHT, "Light Mode", Icons.Filled.LightMode),
+        Triple(ThemeMode.DARK, "Dark Mode", Icons.Filled.DarkMode),
+        Triple(ThemeMode.SYSTEM, "System Default", Icons.Filled.BrightnessAuto)
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.card,
+        title = {
+            Column {
+                Text(
+                    text = "Theme",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Choose your preferred appearance.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("theme_selector_dialog"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                options.forEach { (mode, label, icon) ->
+                    val selected = selectedMode == mode
+                    val modeKey = mode.name.lowercase()
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) palette.infoBg else palette.secondaryBackground,
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) palette.primaryAction else palette.cardBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSelectMode(mode) }
+                            .testTag("theme_option_$modeKey")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (selected) palette.primaryAction else palette.textSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = when (mode) {
+                                        ThemeMode.LIGHT -> "Bright fintech day theme"
+                                        ThemeMode.DARK -> "Comfortable dark mode (#121212)"
+                                        ThemeMode.SYSTEM -> "Matches your phone display setting"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textSecondary
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = "$label selected",
+                                    tint = palette.emeraldBright,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .testTag("theme_selected_check_$modeKey")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = palette.primaryAction, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
+private fun themeModeDisplayName(mode: ThemeMode): String = when (mode) {
+    ThemeMode.LIGHT -> "Light Mode"
+    ThemeMode.DARK -> "Dark Mode"
+    ThemeMode.SYSTEM -> "System Default"
 }
 
 @Composable
@@ -366,7 +544,8 @@ private fun SettingsHubRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    trailingBadge: String? = null
 ) {
     val palette = SoundboxTheme.colors
     GlassCard(
@@ -407,6 +586,24 @@ private fun SettingsHubRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+            if (!trailingBadge.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = palette.secondaryBackground,
+                    border = BorderStroke(1.dp, palette.cardBorder),
+                    modifier = Modifier.padding(end = 6.dp)
+                ) {
+                    Text(
+                        text = trailingBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("${testTag}_badge")
+                    )
+                }
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,

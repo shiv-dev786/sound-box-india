@@ -23,9 +23,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,7 +38,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,7 +54,9 @@ import com.soundbox.india.core.model.Transaction
 import com.soundbox.india.core.model.UiLanguage
 import com.soundbox.india.data.LocalStorageManager
 import com.soundbox.india.data.SavedLocalFile
+import com.soundbox.india.data.StorageBreakdown
 import com.soundbox.india.domain.Analytics
+import com.soundbox.india.ui.components.ConfirmDialog
 import com.soundbox.india.ui.components.GlassCard
 import com.soundbox.india.ui.components.NeonButton
 import com.soundbox.india.ui.components.NeonOutlineButton
@@ -56,8 +66,9 @@ import com.soundbox.india.ui.theme.NavyMid
 import com.soundbox.india.ui.theme.SoundboxTheme
 
 /**
- * Dedicated Backup & Restore screen for local AES-256-GCM backups, duplicate-safe Room restore,
- * and quick PDF/CSV exports stored in Documents/SoundBoxIndia/.
+ * Dedicated Backup & Restore screen for local AES-256-GCM Keystore backups, portable PBKDF2
+ * passphrase backups (`.sbx`), SAF document picker import, storage usage controls, and quick
+ * encrypted PDF/CSV exports stored in Documents/SoundBoxIndia/.
  */
 @Composable
 fun BackupRestoreScreen(
@@ -73,7 +84,12 @@ fun BackupRestoreScreen(
     onExportCsvAll: (String) -> Unit,
     onRefreshSavedFiles: () -> Unit,
     onOpenSavedFile: (SavedLocalFile) -> Unit,
-    onDeleteSavedFile: (SavedLocalFile) -> Unit
+    onDeleteSavedFile: (SavedLocalFile) -> Unit,
+    storageBreakdown: StorageBreakdown = StorageBreakdown(),
+    onExportPortableBackup: () -> Unit = {},
+    onImportBackupFromPicker: () -> Unit = {},
+    onClearCache: () -> Unit = {},
+    onClearDownloadedUpdates: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val palette = SoundboxTheme.colors
@@ -81,6 +97,8 @@ fun BackupRestoreScreen(
     val latestBackup = remember(savedFiles) {
         savedFiles.firstOrNull { LocalStorageManager.isRestoreBackupFile(it.name) }
     }
+    var confirmClearCache by remember { mutableStateOf(false) }
+    var confirmClearUpdates by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -183,6 +201,43 @@ fun BackupRestoreScreen(
                     }
                 }
 
+                // Portable Cross-Device Backup & File Picker Import
+                item(key = "backup_portable_card") {
+                    GlassCard(contentPadding = 16.dp) {
+                        Text(
+                            text = if (isHindiUi) "पोर्टेबल पासफ़्रेज़ बैकअप (.sbx)" else "Portable Encrypted Backup & File Import",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            text = "Export a password-protected (.sbx) backup to move safely across phones, or pick any .enc / .sbx file to validate & restore.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        NeonOutlineButton(
+                            text = if (isHindiUi) "पासफ़्रेज़ बैकअप एक्सपोर्ट (.sbx)" else "Export Portable Backup (.sbx)",
+                            onClick = onExportPortableBackup,
+                            icon = Icons.Filled.Key,
+                            tint = palette.emerald,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("backup_export_portable_button")
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        NeonOutlineButton(
+                            text = if (isHindiUi) "फ़ाइल चुनकर रीस्टोर करें" else "Import Backup File (.enc / .sbx)",
+                            onClick = onImportBackupFromPicker,
+                            icon = Icons.Filled.FileOpen,
+                            tint = palette.primaryAction,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("backup_import_picker_button")
+                        )
+                    }
+                }
+
                 // Quick Export Card
                 item(key = "backup_export_card") {
                     GlassCard(contentPadding = 16.dp) {
@@ -193,7 +248,7 @@ fun BackupRestoreScreen(
                             color = palette.textPrimary
                         )
                         Text(
-                            text = "Export your entire payment history as a PDF statement or CSV spreadsheet.",
+                            text = "Export your entire payment history as an encrypted PDF statement or CSV spreadsheet.",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textSecondary
                         )
@@ -226,6 +281,52 @@ fun BackupRestoreScreen(
                     }
                 }
 
+                // Local Storage Usage & Cleanup Controls
+                item(key = "backup_storage_controls") {
+                    GlassCard(contentPadding = 16.dp) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Storage, contentDescription = null, tint = palette.infoText)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isHindiUi) "स्थानीय स्टोरेज नियंत्रण" else "Local Storage & Cache Controls",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Database: ${LocalStorageManager.formatFileSize(storageBreakdown.databaseBytes)} • Settings: ${LocalStorageManager.formatFileSize(storageBreakdown.settingsBytes)} • Cache: ${LocalStorageManager.formatFileSize(storageBreakdown.cacheBytes)} • Updates: ${LocalStorageManager.formatFileSize(storageBreakdown.updatesBytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            NeonOutlineButton(
+                                text = "Clear Cache",
+                                onClick = { confirmClearCache = true },
+                                icon = Icons.Filled.CleaningServices,
+                                tint = palette.primaryAction,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("storage_clear_cache_button")
+                            )
+                            NeonOutlineButton(
+                                text = "Clear Updates",
+                                onClick = { confirmClearUpdates = true },
+                                icon = Icons.Filled.DeleteSweep,
+                                tint = palette.saffron,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("storage_clear_updates_button")
+                            )
+                        }
+                    }
+                }
+
                 // Saved Local Files & Restore List
                 item(key = "backup_saved_files") {
                     SavedFilesSection(
@@ -247,7 +348,7 @@ fun BackupRestoreScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Duplicate-safe restore: importing an encrypted backup skips any transactions already present in your ledger.",
+                            text = "Duplicate-safe transactional restore: all backups stay strictly local, never auto-upload, validate schema versions, and skip duplicate records atomically.",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.infoText,
                             modifier = Modifier.padding(12.dp)
@@ -256,5 +357,25 @@ fun BackupRestoreScreen(
                 }
             }
         }
+    }
+
+    if (confirmClearCache) {
+        ConfirmDialog(
+            title = "Clear temporary cache?",
+            message = "Deletes ${LocalStorageManager.formatFileSize(storageBreakdown.cacheBytes)} of temporary report previews and cache files without removing transactions or settings.",
+            confirmLabel = "Clear Cache",
+            onConfirm = onClearCache,
+            onDismiss = { confirmClearCache = false }
+        )
+    }
+
+    if (confirmClearUpdates) {
+        ConfirmDialog(
+            title = "Clear legacy update cache?",
+            message = "Deletes ${LocalStorageManager.formatFileSize(storageBreakdown.updatesBytes)} of legacy update cache files from private app storage.",
+            confirmLabel = "Delete Files",
+            onConfirm = onClearDownloadedUpdates,
+            onDismiss = { confirmClearUpdates = false }
+        )
     }
 }

@@ -37,7 +37,6 @@
     <string name="perm_center_title">ऐप को तैयार करें</string>
     <string name="perm_center_subtitle">बेहतर पेमेंट अलर्ट के लिए जरूरी अनुमतियां चालू करें।</string>
     <string name="perm_notif_access_cta">Notification Access चालू करें</string>
-    <string name="perm_sms_cta">SMS Permission दें</string>
     <string name="perm_post_notif_cta">Notification अनुमति दें</string>
     <string name="perm_open_settings">Open Settings</string>
     <string name="perm_go_dashboard">डैशबोर्ड पर जाएं</string>

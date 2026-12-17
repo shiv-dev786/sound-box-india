@@ -24,6 +24,7 @@ import com.soundbox.india.core.model.PopupAutoDismiss
 import com.soundbox.india.core.model.ThemeMode
 import com.soundbox.india.core.model.VoiceGender
 import com.soundbox.india.core.security.SecretBox
+import com.soundbox.india.core.theme.ThemeManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -77,6 +78,9 @@ class SettingsRepository(private val context: Context) {
         val DEVICE_ONLY_BACKUP = booleanPreferencesKey("device_only_backup")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val APP_LOCK_TIMEOUT = stringPreferencesKey("app_lock_timeout")
+        val SCREEN_PRIVACY_ENABLED = booleanPreferencesKey("screen_privacy_enabled")
+        val HIDE_LOCKSCREEN_AMOUNTS = booleanPreferencesKey("hide_lockscreen_amounts")
+        val OFFLINE_MODE_ONLY = booleanPreferencesKey("offline_mode_only")
         val NOTIFICATION_PERMISSION_ASKED = booleanPreferencesKey("notification_permission_asked")
         val SMS_PERMISSION_ASKED = booleanPreferencesKey("sms_permission_asked")
         val FULL_SCREEN_POPUP_ENABLED = booleanPreferencesKey("full_screen_popup_enabled")
@@ -102,8 +106,16 @@ class SettingsRepository(private val context: Context) {
                     language = prefs[Keys.LANGUAGE]?.let(Language::fromCode) ?: Language.HINDI,
                     uiLanguage = com.soundbox.india.core.model.UiLanguage.fromCode(prefs[Keys.UI_LANGUAGE]),
                     theme = runCatching {
-                        ThemeMode.valueOf(prefs[Keys.THEME] ?: ThemeMode.LIGHT.name)
-                    }.getOrDefault(ThemeMode.LIGHT),
+                        val raw = prefs[Keys.THEME]
+                        val resolved = if (raw.isNullOrBlank()) {
+                            ThemeManager.currentTheme(context)
+                        } else {
+                            ThemeMode.valueOf(raw).also { mode ->
+                                ThemeManager.writeCachedTheme(context, mode)
+                            }
+                        }
+                        resolved
+                    }.getOrDefault(ThemeManager.currentTheme(context)),
                     use24HourTime = prefs[Keys.USE_24H_TIME] ?: false,
                     muted = prefs[Keys.MUTED] ?: false,
                     alertsEnabled = prefs[Keys.ALERTS_ENABLED] ?: true,
@@ -144,6 +156,9 @@ class SettingsRepository(private val context: Context) {
                     deviceOnlyBackup = prefs[Keys.DEVICE_ONLY_BACKUP] ?: true,
                     appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
                     appLockTimeout = AppLockTimeout.fromCode(prefs[Keys.APP_LOCK_TIMEOUT]),
+                    screenPrivacyEnabled = prefs[Keys.SCREEN_PRIVACY_ENABLED] ?: false,
+                    hideLockscreenAmounts = prefs[Keys.HIDE_LOCKSCREEN_AMOUNTS] ?: true,
+                    offlineModeOnly = prefs[Keys.OFFLINE_MODE_ONLY] ?: false,
                     fullScreenPopupEnabled = prefs[Keys.FULL_SCREEN_POPUP_ENABLED] ?: true,
                     popupAutoDismiss = PopupAutoDismiss.fromCode(prefs[Keys.POPUP_AUTO_DISMISS])
                 )
@@ -175,7 +190,10 @@ class SettingsRepository(private val context: Context) {
     suspend fun setUiLanguage(value: com.soundbox.india.core.model.UiLanguage) =
         edit { it[Keys.UI_LANGUAGE] = value.code }
 
-    suspend fun setTheme(value: ThemeMode) = edit { it[Keys.THEME] = value.name }
+    suspend fun setTheme(value: ThemeMode) {
+        ThemeManager.writeCachedTheme(context, value)
+        edit { it[Keys.THEME] = value.name }
+    }
 
     suspend fun setUse24HourTime(value: Boolean) = edit { it[Keys.USE_24H_TIME] = value }
 
@@ -276,13 +294,30 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAppLockTimeout(value: AppLockTimeout) =
         edit { it[Keys.APP_LOCK_TIMEOUT] = value.code }
 
+    suspend fun setScreenPrivacyEnabled(value: Boolean) =
+        edit { it[Keys.SCREEN_PRIVACY_ENABLED] = value }
+
+    suspend fun setHideLockscreenAmounts(value: Boolean) =
+        edit { it[Keys.HIDE_LOCKSCREEN_AMOUNTS] = value }
+
+    suspend fun setOfflineModeOnly(value: Boolean) =
+        edit { it[Keys.OFFLINE_MODE_ONLY] = value }
+
     suspend fun setFullScreenPopupEnabled(value: Boolean) =
         edit { it[Keys.FULL_SCREEN_POPUP_ENABLED] = value }
 
     suspend fun setPopupAutoDismiss(value: PopupAutoDismiss) =
         edit { it[Keys.POPUP_AUTO_DISMISS] = value.code }
 
-    suspend fun reset() = edit { it.clear() }
+    fun storageSizeBytes(): Long = runCatching {
+        val file = java.io.File(context.filesDir, "datastore/soundbox_settings.preferences_pb")
+        if (file.exists()) file.length() else 0L
+    }.getOrDefault(0L)
+
+    suspend fun reset() {
+        ThemeManager.clearCachedTheme(context)
+        edit { it.clear() }
+    }
 
     suspend fun encryptSensitiveValues() = edit { prefs ->
         listOf(

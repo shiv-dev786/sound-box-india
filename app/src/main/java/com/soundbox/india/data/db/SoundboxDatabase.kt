@@ -53,5 +53,20 @@ abstract class SoundboxDatabase : RoomDatabase() {
                 context.applicationContext,
                 SoundboxDatabase::class.java
             ).build()
+
+        /**
+         * Verifies on-disk SQLite B-tree/index integrity via `PRAGMA quick_check`.
+         * Returns `true` when SQLite reports `"ok"`, `false` on corruption or I/O failure.
+         */
+        fun verifyIntegrity(database: SoundboxDatabase): Boolean = runCatching {
+            val db = database.openHelper.writableDatabase
+            db.query("PRAGMA quick_check").use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(0)?.equals("ok", ignoreCase = true) == true
+                } else {
+                    false
+                }
+            }
+        }.getOrDefault(false)
     }
 }

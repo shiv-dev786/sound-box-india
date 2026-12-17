@@ -1,5 +1,6 @@
 package com.soundbox.india.data
 
+import androidx.room.withTransaction
 import com.soundbox.india.core.common.AppLog
 import com.soundbox.india.core.model.AnnouncementStatus
 import com.soundbox.india.core.model.PaymentType
@@ -7,6 +8,7 @@ import com.soundbox.india.core.model.Transaction
 import com.soundbox.india.core.model.TransactionSource
 import com.soundbox.india.core.model.ValidationStatus
 import com.soundbox.india.core.security.SecretText
+import com.soundbox.india.data.db.SoundboxDatabase
 import com.soundbox.india.data.db.TransactionDao
 import com.soundbox.india.data.db.TransactionEntity
 import kotlinx.coroutines.CancellationException
@@ -26,9 +28,15 @@ enum class TransactionInsertResult {
     FAILED
 }
 
+data class BackupImportCounts(
+    val added: Int,
+    val skippedDuplicates: Int
+)
+
 class TransactionRepository(
     private val dao: TransactionDao,
-    scope: CoroutineScope
+    scope: CoroutineScope,
+    private val db: SoundboxDatabase? = null
 ) {
     /** Room re-emits on every write, so there is no manual cache to refresh. */
     val transactions: StateFlow<List<Transaction>> = dao.observeAll()
@@ -59,25 +67,44 @@ class TransactionRepository(
         insert(transaction) == TransactionInsertResult.INSERTED
 
     /**
-     * Imports transactions decrypted from a local encrypted backup into Room without duplicating
-     * existing rows (enforced by the unique `transaction_id` index and `OnConflictStrategy.IGNORE`).
+     * Imports transactions decrypted from a local encrypted backup into Room inside a single
+     * database transaction without duplicating existing rows (enforced by the unique
+     * `transaction_id` index and `OnConflictStrategy.IGNORE`).
      * Returns the count of newly added records.
      */
-    suspend fun importBackup(items: List<Transaction>): Int = withContext(Dispatchers.IO) {
-        var added = 0
-        for (item in items) {
-            try {
-                if (dao.insert(item.toEntity()) != -1L) {
-                    added++
+    suspend fun importBackup(items: List<Transaction>): Int =
+        importBackupWithCounts(items).added
+
+    suspend fun importBackupWithCounts(items: List<Transaction>): BackupImportCounts =
+        withContext(Dispatchers.IO) {
+            val validEntities = items.mapNotNull { item ->
+                if (item.transactionId.isBlank() || item.amount <= BigDecimal.ZERO || item.timestamp <= 0L) {
+                    null
+                } else {
+                    item.toEntity()
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                AppLog.warn("db", "Skipped invalid backup transaction row", t)
+            }
+            if (validEntities.isEmpty()) return@withContext BackupImportCounts(0, 0)
+
+            val execute: suspend () -> BackupImportCounts = {
+                var added = 0
+                var skipped = 0
+                for (entity in validEntities) {
+                    if (dao.insert(entity) != -1L) {
+                        added++
+                    } else {
+                        skipped++
+                    }
+                }
+                BackupImportCounts(added = added, skippedDuplicates = skipped)
+            }
+
+            if (db != null) {
+                db.withTransaction { execute() }
+            } else {
+                execute()
             }
         }
-        added
-    }
 
     suspend fun delete(id: Long) = withContext(Dispatchers.IO) {
         try {

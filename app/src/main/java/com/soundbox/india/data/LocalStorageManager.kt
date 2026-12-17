@@ -7,12 +7,16 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.StatFs
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.soundbox.india.core.common.AppLog
 import com.soundbox.india.core.common.Formatters
+import com.soundbox.india.core.model.CustomUpiApp
+import com.soundbox.india.core.model.StaffMember
 import com.soundbox.india.core.model.Transaction
 import com.soundbox.india.core.security.SecretBox
+import com.soundbox.india.data.db.SoundboxDatabase
 import com.soundbox.india.domain.Analytics
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,6 +24,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+
+class BackupPassphraseRequiredException(
+    message: String = "Enter your backup passphrase to decrypt this portable backup"
+) : IllegalStateException(message)
 
 data class SavedLocalFile(
     val id: String,
@@ -35,8 +43,37 @@ data class EncryptedBackupSummary(
     val exportedAtReadable: String,
     val shopName: String,
     val transactionCount: Int,
-    val totalAmountText: String
+    val totalAmountText: String,
+    val schemaVersion: Int = 1,
+    val formatLabel: String = "Keystore AES-256-GCM",
+    val staffCount: Int = 0,
+    val customAppCount: Int = 0,
+    val hasShopProfile: Boolean = false
 )
+
+data class BackupRestorePayload(
+    val summary: EncryptedBackupSummary,
+    val transactions: List<Transaction>,
+    val staff: List<StaffMember> = emptyList(),
+    val customApps: List<CustomUpiApp> = emptyList(),
+    val shopName: String? = null,
+    val shopLocation: String? = null,
+    val upiId: String? = null
+)
+
+data class StorageBreakdown(
+    val databaseBytes: Long = 0L,
+    val settingsBytes: Long = 0L,
+    val cacheBytes: Long = 0L,
+    val updatesBytes: Long = 0L,
+    val exportedDocsBytes: Long = 0L,
+    val exportedFileCount: Int = 0,
+    val availableDiskBytes: Long = 0L,
+    val isLowStorage: Boolean = false
+) {
+    val appManagedTotalBytes: Long
+        get() = databaseBytes + settingsBytes + cacheBytes + updatesBytes
+}
 
 /**
  * Manages 100% offline, user-visible local storage in `Documents/SoundBoxIndia/` using Android
@@ -55,7 +92,13 @@ object LocalStorageManager {
     const val FOLDER_NAME = "SoundBoxIndia"
     const val DISPLAY_PATH = "Internal Storage > Documents > SoundBoxIndia"
     const val BACKUP_FILE_NAME = "transactions_backup.enc"
+    const val PORTABLE_BACKUP_FILE_NAME = "soundbox_portable_backup.sbx"
+    const val LEGACY_UPDATES_DIR_NAME = "updates"
+    const val CURRENT_BACKUP_SCHEMA = 2
+    const val MIN_SUPPORTED_BACKUP_SCHEMA = 1
+    const val LOW_STORAGE_THRESHOLD_BYTES = 50L * 1024L * 1024L
 
+    private const val EXPECTED_APP_NAME = "Sound Box India"
     private const val MIME_ENCRYPTED = "application/octet-stream"
     private const val MIME_JSON = "application/json"
     private const val MIME_PDF = "application/pdf"
@@ -134,29 +177,127 @@ object LocalStorageManager {
     }
 
     /**
-     * Builds an AES-256-GCM encrypted backup bundle (`.enc`) backed by Android Keystore and saves
-     * it inside `Documents/SoundBoxIndia/`.
+     * Builds an AES-256-GCM encrypted backup bundle (`.enc`, schema v2) backed by Android Keystore
+     * and saves it inside `Documents/SoundBoxIndia/`.
      */
     fun saveEncryptedBackup(
         context: Context,
         transactions: List<Transaction>,
         shopName: String = "",
-        upiId: String = ""
+        upiId: String = "",
+        shopLocation: String = "",
+        staff: List<StaffMember> = emptyList(),
+        customApps: List<CustomUpiApp> = emptyList()
     ): Result<Uri> = runCatching {
+        val plainBytes = buildBackupJsonBytes(
+            transactions = transactions,
+            shopName = shopName,
+            shopLocation = shopLocation,
+            upiId = upiId,
+            staff = staff,
+            customApps = customApps,
+            encryptionLabel = "AES-256-GCM (Android Keystore)"
+        )
+        val encryptedBytes = try {
+            SecretBox.encryptBytes(plainBytes)
+        } finally {
+            plainBytes.fill(0)
+        }
+        saveBytes(context, BACKUP_FILE_NAME, MIME_ENCRYPTED, encryptedBytes).getOrThrow()
+    }
+
+    /**
+     * Creates a portable, cross-device passphrase-protected AES-256-GCM backup (`SBX2` via
+     * PBKDF2WithHmacSHA256) and saves it to `Documents/SoundBoxIndia/soundbox_portable_backup.sbx`.
+     */
+    fun savePortableEncryptedBackup(
+        context: Context,
+        passphrase: CharArray,
+        transactions: List<Transaction>,
+        shopName: String = "",
+        shopLocation: String = "",
+        upiId: String = "",
+        staff: List<StaffMember> = emptyList(),
+        customApps: List<CustomUpiApp> = emptyList()
+    ): Result<Uri> = runCatching {
+        val plainBytes = buildBackupJsonBytes(
+            transactions = transactions,
+            shopName = shopName,
+            shopLocation = shopLocation,
+            upiId = upiId,
+            staff = staff,
+            customApps = customApps,
+            encryptionLabel = "AES-256-GCM + PBKDF2-HMAC-SHA256"
+        )
+        val encryptedBytes = try {
+            SecretBox.encryptBytesWithPassphrase(plainBytes, passphrase)
+        } finally {
+            plainBytes.fill(0)
+        }
+        saveBytes(context, PORTABLE_BACKUP_FILE_NAME, MIME_ENCRYPTED, encryptedBytes).getOrThrow()
+    }
+
+    /** Writes a portable passphrase-encrypted `.sbx` backup to any user-selected SAF destination URI. */
+    fun savePortableEncryptedBackupToUri(
+        context: Context,
+        destinationUri: Uri,
+        passphrase: CharArray,
+        transactions: List<Transaction>,
+        shopName: String = "",
+        shopLocation: String = "",
+        upiId: String = "",
+        staff: List<StaffMember> = emptyList(),
+        customApps: List<CustomUpiApp> = emptyList()
+    ): Result<Unit> = runCatching {
+        val plainBytes = buildBackupJsonBytes(
+            transactions = transactions,
+            shopName = shopName,
+            shopLocation = shopLocation,
+            upiId = upiId,
+            staff = staff,
+            customApps = customApps,
+            encryptionLabel = "AES-256-GCM + PBKDF2-HMAC-SHA256"
+        )
+        val encryptedBytes = try {
+            SecretBox.encryptBytesWithPassphrase(plainBytes, passphrase)
+        } finally {
+            plainBytes.fill(0)
+        }
+        context.contentResolver.openOutputStream(destinationUri, "wt")?.use { out ->
+            out.write(encryptedBytes)
+            out.flush()
+        } ?: context.contentResolver.openOutputStream(destinationUri, "w")?.use { out ->
+            out.write(encryptedBytes)
+            out.flush()
+        } ?: error("Could not open backup destination for writing")
+    }
+
+    internal fun buildBackupJsonBytes(
+        transactions: List<Transaction>,
+        shopName: String = "",
+        shopLocation: String = "",
+        upiId: String = "",
+        staff: List<StaffMember> = emptyList(),
+        customApps: List<CustomUpiApp> = emptyList(),
+        encryptionLabel: String = "AES-256-GCM (Android Keystore)"
+    ): ByteArray {
+        val now = System.currentTimeMillis()
         val summary = Analytics.summary(transactions)
         val root = JSONObject().apply {
-            put("app", "Sound Box India")
+            put("app", EXPECTED_APP_NAME)
+            put("schemaVersion", CURRENT_BACKUP_SCHEMA)
             put("storageMode", "100% Local Offline")
-            put("encryption", "AES-256-GCM (Android Keystore)")
-            put("exportedAt", System.currentTimeMillis())
-            put("exportedAtReadable", Formatters.dateTime(System.currentTimeMillis()))
+            put("encryption", encryptionLabel)
+            put("exportedAt", now)
+            put("exportedAtReadable", Formatters.dateTime(now))
             put("shopName", shopName)
+            put("shopLocation", shopLocation)
             put("upiId", upiId)
             put("count", summary.count)
             put("totalAmount", summary.total.stripTrailingZeros().toPlainString())
-            val array = JSONArray()
+            val txArray = JSONArray()
             transactions.forEach { tx ->
-                array.put(
+                txArray.put(
                     JSONObject().apply {
                         put("id", tx.id)
                         put("transactionId", tx.transactionId)
@@ -173,23 +314,44 @@ object LocalStorageManager {
                     }
                 )
             }
-            put("transactions", array)
+            put("transactions", txArray)
+
+            val staffArray = JSONArray()
+            staff.forEach { member ->
+                staffArray.put(
+                    JSONObject().apply {
+                        put("id", member.id)
+                        put("name", member.name)
+                        put("phone", member.phone)
+                        put("role", member.role)
+                        put("joinedAt", member.joinedAt)
+                    }
+                )
+            }
+            put("staff", staffArray)
+
+            val customAppArray = JSONArray()
+            customApps.forEach { customApp ->
+                customAppArray.put(
+                    JSONObject().apply {
+                        put("packageName", customApp.packageName)
+                        put("name", customApp.name)
+                    }
+                )
+            }
+            put("customApps", customAppArray)
         }
-        val plainBytes = root.toString().toByteArray(StandardCharsets.UTF_8)
-        val encryptedBytes = try {
-            SecretBox.encryptBytes(plainBytes)
-        } finally {
-            plainBytes.fill(0)
-        }
-        saveBytes(context, BACKUP_FILE_NAME, MIME_ENCRYPTED, encryptedBytes).getOrThrow()
+        return root.toString().toByteArray(StandardCharsets.UTF_8)
     }
 
-    /** Decrypts and verifies an `.enc` backup bundle in memory using the device's Android Keystore key. */
+    /** Decrypts and verifies an `.enc` or `.sbx` backup bundle in memory. */
     fun verifyEncryptedBackup(
         context: Context,
-        file: SavedLocalFile
+        file: SavedLocalFile,
+        passphrase: CharArray? = null
     ): Result<EncryptedBackupSummary> =
-        readEncryptedBackupTransactions(context, file).map { (summary, _) -> summary }
+        readBackupFromUri(context, file.uri, file.name, passphrase, file.modifiedMs)
+            .map { it.summary }
 
     /**
      * Decrypts an `.enc` backup bundle and parses validated [Transaction] rows for safe local
@@ -197,64 +359,192 @@ object LocalStorageManager {
      */
     fun readEncryptedBackupTransactions(
         context: Context,
-        file: SavedLocalFile
-    ): Result<Pair<EncryptedBackupSummary, List<Transaction>>> = runCatching {
-        val sealed = context.contentResolver.openInputStream(file.uri)?.use { readBoundedBytes(it) }
-            ?: error("Unable to open encrypted backup")
-        val plainBytes = SecretBox.decryptBytes(sealed)
-        try {
-            val json = JSONObject(String(plainBytes, StandardCharsets.UTF_8))
-            val count = json.optInt("count", 0)
-            val totalRaw = json.optString("totalAmount", "0").ifBlank { "0" }
-            val totalFormatted = runCatching {
-                Formatters.money(java.math.BigDecimal(totalRaw))
-            }.getOrDefault("₹$totalRaw")
+        file: SavedLocalFile,
+        passphrase: CharArray? = null
+    ): Result<Pair<EncryptedBackupSummary, List<Transaction>>> =
+        readBackupFromUri(context, file.uri, file.name, passphrase, file.modifiedMs)
+            .map { payload -> payload.summary to payload.transactions }
 
-            val parsedTransactions = buildList {
-                val arr = json.optJSONArray("transactions") ?: JSONArray()
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val txId = obj.optString("transactionId", "").trim()
-                    val amt = obj.optString("amount", "").toBigDecimalOrNull() ?: continue
-                    if (txId.isBlank() || amt <= java.math.BigDecimal.ZERO) continue
-                    val ts = obj.optLong("timestamp", 0L).takeIf { it > 0L } ?: continue
-                    add(
-                        Transaction(
-                            id = 0L,
-                            transactionId = txId,
-                            amount = amt,
-                            payerName = obj.optString("payerName", "Customer"),
-                            upiApp = obj.optString("upiApp", "UPI"),
-                            timestamp = ts,
-                            source = runCatching {
-                                com.soundbox.india.core.model.TransactionSource.valueOf(obj.optString("source"))
-                            }.getOrDefault(com.soundbox.india.core.model.TransactionSource.NOTIFICATION),
-                            referenceId = obj.optString("referenceId", "").ifBlank { null },
-                            paymentType = runCatching {
-                                com.soundbox.india.core.model.PaymentType.valueOf(obj.optString("paymentType"))
-                            }.getOrDefault(com.soundbox.india.core.model.PaymentType.RECEIVED),
-                            validationStatus = runCatching {
-                                com.soundbox.india.core.model.ValidationStatus.valueOf(obj.optString("validationStatus"))
-                            }.getOrDefault(com.soundbox.india.core.model.ValidationStatus.PARSED),
-                            announcementStatus = runCatching {
-                                com.soundbox.india.core.model.AnnouncementStatus.valueOf(obj.optString("announcementStatus"))
-                            }.getOrDefault(com.soundbox.india.core.model.AnnouncementStatus.SPOKEN)
-                        )
-                    )
-                }
+    /**
+     * Reads, decrypts, and strictly validates any `.enc` (`SBX1`) or portable `.sbx` (`SBX2`)
+     * backup bundle from MediaStore or Storage Access Framework [Uri].
+     */
+    fun readBackupFromUri(
+        context: Context,
+        uri: Uri,
+        fileName: String = "selected_backup",
+        passphrase: CharArray? = null,
+        fallbackModifiedMs: Long = System.currentTimeMillis()
+    ): Result<BackupRestorePayload> = runCatching {
+        val sealed = context.contentResolver.openInputStream(uri)?.use { readBoundedBytes(it) }
+            ?: error("Unable to open encrypted backup file")
+        decryptAndValidateBackupBytes(
+            sealed = sealed,
+            fileName = fileName,
+            passphrase = passphrase,
+            fallbackModifiedMs = fallbackModifiedMs
+        )
+    }
+
+    internal fun decryptAndValidateBackupBytes(
+        sealed: ByteArray,
+        fileName: String,
+        passphrase: CharArray? = null,
+        fallbackModifiedMs: Long = System.currentTimeMillis()
+    ): BackupRestorePayload {
+        val formatLabel: String
+        val plainBytes = when {
+            SecretBox.isPassphraseFileEncrypted(sealed) -> {
+                val pass = passphrase?.takeIf { it.isNotEmpty() }
+                    ?: throw BackupPassphraseRequiredException()
+                formatLabel = "Portable PBKDF2 + AES-256-GCM"
+                SecretBox.decryptBytesWithPassphrase(sealed, pass)
             }
+            SecretBox.isKeystoreFileEncrypted(sealed) -> {
+                formatLabel = "Keystore AES-256-GCM"
+                SecretBox.decryptBytes(sealed)
+            }
+            else -> {
+                throw IllegalArgumentException(
+                    "Invalid or corrupted backup file (unrecognized encrypted header)"
+                )
+            }
+        }
 
-            val summary = EncryptedBackupSummary(
-                fileName = file.name,
-                exportedAtReadable = json.optString("exportedAtReadable", Formatters.dateTime(file.modifiedMs)),
-                shopName = json.optString("shopName", ""),
-                transactionCount = if (parsedTransactions.isNotEmpty()) parsedTransactions.size else count,
-                totalAmountText = totalFormatted
+        return try {
+            parseAndValidateBackupJson(
+                jsonText = String(plainBytes, StandardCharsets.UTF_8),
+                fileName = fileName,
+                formatLabel = formatLabel,
+                fallbackModifiedMs = fallbackModifiedMs
             )
-            summary to parsedTransactions
         } finally {
             plainBytes.fill(0)
         }
+    }
+
+    internal fun parseAndValidateBackupJson(
+        jsonText: String,
+        fileName: String,
+        formatLabel: String = "Keystore AES-256-GCM",
+        fallbackModifiedMs: Long = System.currentTimeMillis()
+    ): BackupRestorePayload {
+        val json = runCatching { JSONObject(jsonText) }.getOrElse {
+            throw IllegalArgumentException("Backup payload is corrupted (invalid JSON structure)", it)
+        }
+        val appField = json.optString("app", "")
+        require(appField == EXPECTED_APP_NAME) {
+            "Unrecognized backup file (not created by Sound Box India)"
+        }
+
+        val rawVersion = if (json.has("schemaVersion")) json.optInt("schemaVersion", -1) else 1
+        require(rawVersion in MIN_SUPPORTED_BACKUP_SCHEMA..CURRENT_BACKUP_SCHEMA) {
+            if (rawVersion > CURRENT_BACKUP_SCHEMA) {
+                "Unsupported backup version (v$rawVersion). Please update Sound Box India before restoring."
+            } else {
+                "Corrupted or unsupported backup version"
+            }
+        }
+
+        require(json.has("transactions") && json.optJSONArray("transactions") != null) {
+            "Corrupted backup file (missing transaction ledger)"
+        }
+
+        val arr = json.getJSONArray("transactions")
+        val count = json.optInt("count", 0)
+        val totalRaw = json.optString("totalAmount", "0").ifBlank { "0" }
+        val totalFormatted = runCatching {
+            Formatters.money(java.math.BigDecimal(totalRaw))
+        }.getOrDefault("₹$totalRaw")
+
+        val parsedTransactions = buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val txId = obj.optString("transactionId", "").trim()
+                val amt = obj.optString("amount", "").toBigDecimalOrNull() ?: continue
+                if (txId.isBlank() || amt <= java.math.BigDecimal.ZERO) continue
+                val ts = obj.optLong("timestamp", 0L).takeIf { it > 0L } ?: continue
+                add(
+                    Transaction(
+                        id = 0L,
+                        transactionId = txId,
+                        amount = amt,
+                        payerName = obj.optString("payerName", "Customer"),
+                        upiApp = obj.optString("upiApp", "UPI"),
+                        timestamp = ts,
+                        source = runCatching {
+                            com.soundbox.india.core.model.TransactionSource.valueOf(obj.optString("source"))
+                        }.getOrDefault(com.soundbox.india.core.model.TransactionSource.NOTIFICATION),
+                        referenceId = obj.optString("referenceId", "").ifBlank { null },
+                        paymentType = runCatching {
+                            com.soundbox.india.core.model.PaymentType.valueOf(obj.optString("paymentType"))
+                        }.getOrDefault(com.soundbox.india.core.model.PaymentType.RECEIVED),
+                        validationStatus = runCatching {
+                            com.soundbox.india.core.model.ValidationStatus.valueOf(obj.optString("validationStatus"))
+                        }.getOrDefault(com.soundbox.india.core.model.ValidationStatus.PARSED),
+                        announcementStatus = runCatching {
+                            com.soundbox.india.core.model.AnnouncementStatus.valueOf(obj.optString("announcementStatus"))
+                        }.getOrDefault(com.soundbox.india.core.model.AnnouncementStatus.SPOKEN)
+                    )
+                )
+            }
+        }
+
+        val parsedStaff = buildList {
+            val staffArr = json.optJSONArray("staff") ?: JSONArray()
+            for (i in 0 until staffArr.length()) {
+                val obj = staffArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "").trim()
+                val name = obj.optString("name", "").trim()
+                if (id.isBlank() || name.isBlank()) continue
+                add(
+                    StaffMember(
+                        id = id,
+                        name = name,
+                        phone = obj.optString("phone", ""),
+                        role = obj.optString("role", "Staff").ifBlank { "Staff" },
+                        joinedAt = obj.optLong("joinedAt", 0L)
+                    )
+                )
+            }
+        }
+
+        val parsedApps = buildList {
+            val appsArr = json.optJSONArray("customApps") ?: JSONArray()
+            for (i in 0 until appsArr.length()) {
+                val obj = appsArr.optJSONObject(i) ?: continue
+                val pkg = obj.optString("packageName", "").trim()
+                val name = obj.optString("name", "").trim()
+                if (pkg.isBlank()) continue
+                add(CustomUpiApp(packageName = pkg, name = name.ifBlank { pkg }))
+            }
+        }
+
+        val shopName = json.optString("shopName", "")
+        val shopLocation = json.optString("shopLocation", "")
+        val upiId = json.optString("upiId", "")
+
+        val summary = EncryptedBackupSummary(
+            fileName = fileName,
+            exportedAtReadable = json.optString("exportedAtReadable", Formatters.dateTime(fallbackModifiedMs)),
+            shopName = shopName,
+            transactionCount = if (parsedTransactions.isNotEmpty()) parsedTransactions.size else count,
+            totalAmountText = totalFormatted,
+            schemaVersion = rawVersion,
+            formatLabel = formatLabel,
+            staffCount = parsedStaff.size,
+            customAppCount = parsedApps.size,
+            hasShopProfile = shopName.isNotBlank() || shopLocation.isNotBlank() || upiId.isNotBlank()
+        )
+        return BackupRestorePayload(
+            summary = summary,
+            transactions = parsedTransactions,
+            staff = parsedStaff,
+            customApps = parsedApps,
+            shopName = shopName.takeIf { it.isNotBlank() },
+            shopLocation = shopLocation.takeIf { it.isNotBlank() },
+            upiId = upiId.takeIf { it.isNotBlank() }
+        )
     }
 
     /**
@@ -422,8 +712,80 @@ object LocalStorageManager {
         fileName.endsWith(".pdf.enc", ignoreCase = true) ||
             fileName.endsWith(".csv.enc", ignoreCase = true)
 
+    fun isPortableBackupFile(fileName: String): Boolean =
+        fileName.endsWith(".sbx", ignoreCase = true)
+
     fun isRestoreBackupFile(fileName: String): Boolean =
-        fileName.endsWith(".enc", ignoreCase = true) && !isEncryptedExport(fileName)
+        (fileName.endsWith(".enc", ignoreCase = true) && !isEncryptedExport(fileName)) ||
+            isPortableBackupFile(fileName)
+
+    /** Inspects local app-private storage, cache, downloaded updates, exported files, and disk free space. */
+    fun inspectStorage(context: Context, settingsBytes: Long = 0L): StorageBreakdown = runCatching {
+        val dbFile = context.getDatabasePath(SoundboxDatabase.DB_NAME)
+        val dbBytes = listOf(
+            dbFile,
+            File("${dbFile.path}-wal"),
+            File("${dbFile.path}-shm")
+        ).sumOf { if (it.exists()) it.length() else 0L }
+
+        val cacheBytes = directorySizeBytes(context.cacheDir)
+        val updatesDir = File(context.filesDir, LEGACY_UPDATES_DIR_NAME)
+        val updatesBytes = directorySizeBytes(updatesDir)
+        val savedFiles = listSavedFiles(context)
+        val exportedBytes = savedFiles.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+        val availableBytes = runCatching {
+            StatFs(context.filesDir.absolutePath).availableBytes
+        }.getOrDefault(Long.MAX_VALUE)
+
+        StorageBreakdown(
+            databaseBytes = dbBytes,
+            settingsBytes = settingsBytes.coerceAtLeast(0L),
+            cacheBytes = cacheBytes,
+            updatesBytes = updatesBytes,
+            exportedDocsBytes = exportedBytes,
+            exportedFileCount = savedFiles.size,
+            availableDiskBytes = availableBytes,
+            isLowStorage = availableBytes in 0 until LOW_STORAGE_THRESHOLD_BYTES
+        )
+    }.getOrDefault(StorageBreakdown())
+
+    /** Clears transient decrypted report shares and app cache files safely without affecting Room/settings. */
+    fun clearAppCache(context: Context): Int {
+        purgeTransientExports(context)
+        var removed = 0
+        runCatching {
+            context.cacheDir.listFiles()?.forEach { child ->
+                if (child.deleteRecursively()) removed++
+            }
+        }.onFailure { error ->
+            AppLog.warn("storage", "Could not clear cache directory", error)
+        }
+        return removed
+    }
+
+    /** Clears any legacy APK files from app-private `filesDir/updates/`. */
+    fun clearDownloadedUpdates(context: Context): Int {
+        var removed = 0
+        runCatching {
+            val dir = File(context.filesDir, LEGACY_UPDATES_DIR_NAME)
+            if (dir.isDirectory) {
+                dir.listFiles()?.forEach { file ->
+                    if (file.deleteRecursively()) removed++
+                }
+            }
+        }.onFailure { error ->
+            AppLog.warn("storage", "Could not clear downloaded updates", error)
+        }
+        return removed
+    }
+
+    private fun directorySizeBytes(dir: File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        if (dir.isFile) return dir.length()
+        return dir.walkTopDown()
+            .filter { it.isFile }
+            .sumOf { it.length().coerceAtLeast(0L) }
+    }
 
     fun isQrStandeeFileName(fileName: String): Boolean {
         val clean = fileName.trim()

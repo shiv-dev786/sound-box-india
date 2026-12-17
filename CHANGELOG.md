@@ -2,13 +2,15 @@
 
 Distinguish every Sound Box India release by incrementing `versionCode` and `versionName` (`v<versionName>`).
 
-## v1.0.1 (versionCode 7)
+## v1.0.0 (versionCode 7)
 
+- Clean Semantic Versioning (`1.0.0`) backed by centralized `version.properties` and monotonic `versionCode` release automation, with internal build numbers hidden from all user-facing UI.
+- Complete Light, Dark (`#121212` / `#242424`), and System Default theme system with instant switching in Settings, synchronous pre-UI startup hydration (zero flash), and 100% offline persistence.
 - Google Play Protect & release hardening: R8 minification (`isMinifyEnabled = true`), resource shrinking (`isShrinkResources = true`), stripped release `Log` calls, narrowed `<queries>` manifest declarations, and strict certificate verification.
-- Verified GitHub Auto-Update Center (`update.json` manifest, `Cache-Control: no-cache`, HTTPS-only allow-listed downloads, SHA-256 verification, package & signing certificate equality checks, and OS `PackageInstaller` user confirmation).
+- Verified GitHub Auto-Update Center (`update.json` manifest, `Cache-Control: no-cache`, HTTPS-only allow-listed downloads, SHA-256 verification, package & signing certificate equality checks, and official browser release handoff).
 - Hardened CI release pipeline (`JDK 21`, Android SDK 36 Robolectric verification, strict release-keystore enforcement, and automatic stale-asset cleanup).
 
-## v1.0.0 (versionCode 6)
+## v1.0.0-rc (versionCode 6)
 
 - Redesigned Indian Fintech UI across 10 core screens with adaptive Light, Dark, and System
   themes plus bilingual English / हिंदी UI switching.

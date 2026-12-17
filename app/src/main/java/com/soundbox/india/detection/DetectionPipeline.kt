@@ -55,6 +55,17 @@ class DetectionPipeline(
     @Volatile
     private var customAppsLoaded = false
 
+    @Volatile
+    private var alertsEnabledSnapshot = true
+
+    @Volatile
+    private var smsModeSnapshot = false
+
+    fun syncSettingsSnapshot(alertsEnabled: Boolean, smsMode: Boolean) {
+        alertsEnabledSnapshot = alertsEnabled
+        smsModeSnapshot = smsMode
+    }
+
     suspend fun refreshCustomApps() {
         val loaded = runCatching { customApps.snapshot() }.getOrDefault(emptyMap())
         cachedCustomApps = loaded
@@ -62,13 +73,13 @@ class DetectionPipeline(
     }
 
     /**
-     * Cheap package gate used by the listener *before* it reads notification text, so unsupported
-     * apps' content never enters the app at all. Fails open only until the first cache load.
+     * Strict fail-closed package gate used by the listener *before* it reads notification text,
+     * so unsupported apps' content (OTPs, personal chats, etc.) never enters the app.
      */
     fun isSupportedPackage(packageName: String): Boolean {
-        if (!customAppsLoaded) return true
-        return parser.isSupported(packageName, cachedCustomApps.keys) ||
-            parser.isSmsMessagingPackage(packageName)
+        if (!alertsEnabledSnapshot) return false
+        if (parser.isSupported(packageName, cachedCustomApps.keys)) return true
+        return smsModeSnapshot && parser.isSmsMessagingPackage(packageName)
     }
 
     fun reportNonFatalNotice(message: String) {
@@ -103,6 +114,7 @@ class DetectionPipeline(
             AppLog.warn("detection", "Could not read settings; using safe defaults", error)
             AppSettings()
         }
+        syncSettingsSnapshot(current.alertsEnabled, current.smsMode)
         if (!current.alertsEnabled) return false
         // App-wise control: a disabled app is ignored even though it is supported.
         if (packageName in current.disabledApps) return false
@@ -292,7 +304,8 @@ class DetectionPipeline(
                 PaymentPopupNotifier.showFullScreenPaymentAlert(
                     context = context,
                     event = popupEvent,
-                    autoDismissSeconds = settingsSnapshot.popupAutoDismiss.seconds
+                    autoDismissSeconds = settingsSnapshot.popupAutoDismiss.seconds,
+                    redactSensitive = settingsSnapshot.appLockEnabled || settingsSnapshot.hideLockscreenAmounts
                 )
             }
         }
@@ -307,7 +320,8 @@ class DetectionPipeline(
                     context = context,
                     transactions = snapshotList,
                     shopName = activeShop,
-                    upiId = settingsSnapshot.upiId
+                    upiId = settingsSnapshot.upiId,
+                    shopLocation = settingsSnapshot.shopLocation
                 )
             }
         }

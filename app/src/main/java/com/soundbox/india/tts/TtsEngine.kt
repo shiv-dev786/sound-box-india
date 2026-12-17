@@ -29,7 +29,15 @@ import kotlin.coroutines.resume
 data class TtsVoiceOption(
     val name: String,
     val label: String,
-    val localeTag: String
+    val localeTag: String,
+    val isOffline: Boolean = true
+)
+
+data class OfflineVoiceStatus(
+    val engineReady: Boolean = false,
+    val languageInstalledOffline: Boolean = false,
+    val offlineVoiceCount: Int = 0,
+    val networkOnlyVoiceCount: Int = 0
 )
 
 enum class SpeakOutcome {
@@ -405,14 +413,35 @@ class TtsEngine(context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    suspend fun offlineVoiceStatus(localeTag: String): OfflineVoiceStatus {
+        val initialized = withTimeoutOrNull(INIT_TIMEOUT_MS) { ready.await() } ?: false
+        if (!initialized) return OfflineVoiceStatus(engineReady = false)
+        val tts = engine ?: return OfflineVoiceStatus(engineReady = false)
+        val wanted = runCatching { Locale.forLanguageTag(localeTag) }.getOrDefault(Locale.ENGLISH)
+        return runCatching {
+            val matching = tts.voices.orEmpty().filter { it.locale?.language == wanted.language }
+            val offlineCount = matching.count { !it.isNetworkConnectionRequired }
+            val onlineCount = matching.count { it.isNetworkConnectionRequired }
+            val langAvailability = tts.isLanguageAvailable(wanted)
+            val langReady = offlineCount > 0 || langAvailability >= TextToSpeech.LANG_AVAILABLE
+            OfflineVoiceStatus(
+                engineReady = true,
+                languageInstalledOffline = langReady,
+                offlineVoiceCount = offlineCount,
+                networkOnlyVoiceCount = onlineCount
+            )
+        }.getOrDefault(OfflineVoiceStatus(engineReady = true))
+    }
+
     private fun optionFor(voice: Voice): TtsVoiceOption {
         val locale = voice.locale?.toLanguageTag() ?: ""
-        val quality = if (voice.isNetworkConnectionRequired) "online" else "offline"
+        val isOffline = !voice.isNetworkConnectionRequired
+        val quality = if (isOffline) "offline" else "online"
         val label = listOfNotNull(
             locale.takeIf { it.isNotBlank() },
             quality.takeIf { voice.name.isNotBlank() }
         ).joinToString(" · ").ifBlank { voice.name }
-        return TtsVoiceOption(name = voice.name, label = label, localeTag = locale)
+        return TtsVoiceOption(name = voice.name, label = label, localeTag = locale, isOffline = isOffline)
     }
 
     private fun applyVoice(

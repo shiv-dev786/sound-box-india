@@ -60,6 +60,29 @@ class StaffRepository(
         }
     }
 
+    suspend fun importAll(members: List<StaffMember>): Int = withContext(Dispatchers.IO) {
+        if (members.isEmpty()) return@withContext 0
+        val existingIds = runCatching { dao.getAllBlocking().map { it.id }.toSet() }.getOrDefault(emptySet())
+        var imported = 0
+        for (member in members) {
+            val cleanName = member.name.trim().take(MAX_NAME_LENGTH)
+            if (member.id.isBlank() || cleanName.isEmpty() || member.id in existingIds) continue
+            runCatching {
+                dao.insert(
+                    StaffEntity(
+                        id = member.id,
+                        name = SecretText(cleanName),
+                        phone = SecretText(member.phone.trim().take(MAX_PHONE_LENGTH)),
+                        role = member.role.trim().take(MAX_ROLE_LENGTH).ifBlank { "Staff" },
+                        joinedAt = member.joinedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    )
+                )
+                imported++
+            }.onFailure { AppLog.warn("db", "Skipped invalid staff backup row", it) }
+        }
+        imported
+    }
+
     private companion object {
         const val MAX_NAME_LENGTH = 60
         const val MAX_PHONE_LENGTH = 20

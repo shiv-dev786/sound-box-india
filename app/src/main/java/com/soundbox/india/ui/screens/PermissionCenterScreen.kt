@@ -79,7 +79,6 @@ fun PermissionCenterScreen(
     onRefreshPermissions: () -> Unit,
     onBack: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
-    onRequestSmsPermission: () -> Unit,
     onToggleSmsNotificationBackup: (Boolean) -> Unit,
     onRequestPostNotifications: () -> Unit,
     onOpenBatterySettings: () -> Unit,
@@ -206,7 +205,7 @@ fun PermissionCenterScreen(
                     )
                 }
 
-                // B. SMS Permission Card
+                // B. Policy-Safe Bank SMS Notification Backup Card (via Notification Access, zero READ_SMS)
                 item(key = "perm_sms") {
                     GlassCard(
                         contentPadding = 16.dp,
@@ -237,106 +236,62 @@ fun PermissionCenterScreen(
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        text = "SMS Permission",
+                                        text = "Bank SMS Notification Backup",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = palette.textPrimary
                                     )
                                 }
                                 PermissionStatusChip(
-                                    state = snapshot.smsPermission,
+                                    state = if (snapshot.smsNotificationBackupEnabled) {
+                                        PermissionState.GRANTED
+                                    } else {
+                                        PermissionState.UNAVAILABLE
+                                    },
+                                    grantedLabel = "Active",
+                                    deniedLabel = "Off",
+                                    unavailableLabel = "Off",
                                     testTag = "perm_sms_status"
                                 )
                             }
 
                             Text(
-                                text = if (snapshot.smsManifestDeclared) {
-                                    "जहाँ Android अनुमति देता है, वहाँ समर्थित बैंक क्रेडिट SMS पहचानने के लिए।"
-                                } else {
-                                    "Google Play नीति के तहत इस ऐप में सीधा READ_SMS एक्सेस शामिल नहीं है। इसके बजाय आप Notification Access से Bank SMS अलर्ट प्राप्त कर सकते हैं।"
-                                },
+                                text = "न्यूनतम-अनुमति डिज़ाइन: ऐप कभी READ_SMS अनुमति नहीं मांगता। जब यह विकल्प चालू हो और Notification Access सक्रिय हो, तो बैंक क्रेडिट SMS अलर्ट भी सुरक्षित रूप से बोले जा सकते हैं।",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontFamily = DevanagariFontFamily,
                                 color = palette.textSecondary
                             )
 
-                            when {
-                                snapshot.smsManifestDeclared && snapshot.smsPermission == PermissionState.GRANTED -> {
-                                    NeonOutlineButton(
-                                        text = "Manage SMS Settings",
-                                        onClick = onOpenAppSettings,
-                                        icon = Icons.Filled.Settings,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("perm_sms_button")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(palette.surfaceMuted)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Bank SMS Alerts (Notification-Based)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textPrimary
+                                    )
+                                    Text(
+                                        text = if (snapshot.smsNotificationBackupEnabled) {
+                                            "Notification Access से बैंक अलर्ट सक्रिय हैं"
+                                        } else {
+                                            "SMS नोटिफिकेशन द्वारा पेमेंट पहचान चालू करें"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = DevanagariFontFamily,
+                                        color = palette.textSecondary
                                     )
                                 }
-
-                                snapshot.smsManifestDeclared && snapshot.smsPermission == PermissionState.PERMANENTLY_DENIED -> {
-                                    NeonOutlineButton(
-                                        text = stringResource(R.string.perm_open_settings),
-                                        onClick = onOpenAppSettings,
-                                        icon = Icons.Filled.Settings,
-                                        tint = palette.saffron,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("perm_sms_button")
-                                    )
-                                }
-
-                                snapshot.smsManifestDeclared -> {
-                                    NeonButton(
-                                        text = stringResource(R.string.perm_sms_cta),
-                                        onClick = onRequestSmsPermission,
-                                        containerColor = palette.primaryAction,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("perm_sms_button")
-                                    )
-                                }
-
-                                else -> {
-                                    // Policy-safe build without READ_SMS: provide honest notification-based Bank SMS backup control
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(palette.surfaceMuted)
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Bank SMS Notification Backup",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = palette.textPrimary
-                                            )
-                                            Text(
-                                                text = if (snapshot.smsNotificationBackupEnabled) {
-                                                    "Notification Access से बैंक अलर्ट सक्रिय हैं"
-                                                } else {
-                                                    "SMS नोटिफिकेशन द्वारा पेमेंट पहचान चालू करें"
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontFamily = DevanagariFontFamily,
-                                                color = palette.textSecondary
-                                            )
-                                        }
-                                        Box(Modifier.testTag("perm_sms_backup_switch")) {
-                                            NeonSwitch(
-                                                checked = snapshot.smsNotificationBackupEnabled,
-                                                onCheckedChange = onToggleSmsNotificationBackup
-                                            )
-                                        }
-                                    }
-                                    NeonOutlineButton(
-                                        text = stringResource(R.string.perm_sms_cta),
-                                        onClick = onRequestSmsPermission,
-                                        tint = palette.textSecondary,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("perm_sms_button")
+                                Box(Modifier.testTag("perm_sms_backup_switch")) {
+                                    NeonSwitch(
+                                        checked = snapshot.smsNotificationBackupEnabled,
+                                        onCheckedChange = onToggleSmsNotificationBackup
                                     )
                                 }
                             }
@@ -501,6 +456,7 @@ private fun PermissionStatusChip(
     state: PermissionState,
     grantedLabel: String = "Granted",
     deniedLabel: String = "Denied",
+    unavailableLabel: String = "Unavailable",
     testTag: String? = null
 ) {
     val palette = SoundboxTheme.colors
@@ -524,7 +480,7 @@ private fun PermissionStatusChip(
             palette.danger
         )
         PermissionState.UNAVAILABLE -> Quad(
-            "Unavailable",
+            unavailableLabel,
             palette.surfaceMuted,
             palette.cardBorder,
             palette.textSecondary
@@ -552,7 +508,6 @@ private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, v
 @Composable
 fun rememberPermissionSnapshot(
     notificationAskedOnce: Boolean,
-    smsAskedOnce: Boolean,
     smsModeEnabled: Boolean
 ): PermissionCenterSnapshot {
     val context = LocalContext.current
@@ -561,7 +516,6 @@ fun rememberPermissionSnapshot(
         context = context,
         activity = activity,
         notificationAskedOnce = notificationAskedOnce,
-        smsAskedOnce = smsAskedOnce,
         smsModeEnabled = smsModeEnabled
     )
 }

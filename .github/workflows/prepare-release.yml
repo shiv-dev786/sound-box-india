@@ -1,0 +1,129 @@
+name: Prepare Release Version (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump_level:
+        description: "Semantic version bump type (patch: bug fix, minor: new features, major: breaking change)"
+        required: true
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+      expected_current_version:
+        description: "Optional safety guard (e.g. 1.0.0) so reruns stay idempotent and never double-bump"
+        required: false
+        default: ""
+        type: string
+      changelog_note:
+        description: "Short changelog entry for the new release"
+        required: false
+        default: "Stability improvements, offline hardening, and bug fixes."
+        type: string
+      dry_run:
+        description: "Preview version bump without committing or tagging"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: soundbox-release-version-bump
+  cancel-in-progress: false
+
+jobs:
+  prepare_version:
+    name: Validate & Bump Release Version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          java-version: "21"
+          distribution: "temurin"
+
+      - name: Resolve latest published versionCode from GitHub Releases
+        id: remote
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          LATEST_JSON="/tmp/latest_release.json"
+          HTTP_CODE=$(curl -s -o "$LATEST_JSON" -w "%{http_code}" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/latest")
+          MIN_CODE=$(python3 - "$HTTP_CODE" "$LATEST_JSON" << 'PY'
+          import json, re, sys, urllib.request
+          http_code, path = sys.argv[1], sys.argv[2]
+          best = 0
+          if http_code == "200":
+              rel = json.load(open(path, encoding="utf-8"))
+              for a in rel.get("assets", []):
+                  if a.get("name", "").lower() == "update.json":
+                      try:
+                          req = urllib.request.Request(a["browser_download_url"], headers={"User-Agent": "SoundBoxIndia-CI"})
+                          with urllib.request.urlopen(req, timeout=10) as resp:
+                              best = max(best, int(json.loads(resp.read().decode("utf-8")).get("versionCode", 0)))
+                      except Exception:
+                          pass
+              if best == 0:
+                  m = re.search(r"versionCode\s*[:=]\s*(\d+)", rel.get("body", "") or "", re.IGNORECASE)
+                  if m:
+                      best = int(m.group(1))
+          print(best)
+          PY
+          )
+          rm -f "$LATEST_JSON"
+          echo "min_published_code=${MIN_CODE}" >> "$GITHUB_OUTPUT"
+
+      - name: Run controlled SemVer version bump
+        id: bump
+        env:
+          BUMP_LEVEL: ${{ inputs.bump_level }}
+          EXPECTED_CURRENT: ${{ inputs.expected_current_version }}
+          MIN_CODE: ${{ steps.remote.outputs.min_published_code }}
+          NOTE: ${{ inputs.changelog_note }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          ARGS=(--level "$BUMP_LEVEL" --min-published-code "$MIN_CODE" --update-changelog --note "$NOTE")
+          if [ -n "$EXPECTED_CURRENT" ]; then
+            ARGS+=(--expected-current "$EXPECTED_CURRENT")
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          python3 scripts/bump_version.py bump "${ARGS[@]}"
+          python3 scripts/bump_version.py validate
+          eval "$(python3 scripts/bump_version.py print | sed -E 's/^versionName=/VER_NAME=/; s/^versionCode=/VER_CODE=/; s/^gitTag=/GIT_TAG=/')"
+          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
+          echo "git_tag=${GIT_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify Gradle configuration & version task
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:validateReleaseVersion --no-daemon
+
+      - name: Commit bumped version.properties (only when dry_run=false and changed)
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet version.properties CHANGELOG.md; then
+            echo "No version changes to commit (idempotent)."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add version.properties CHANGELOG.md
+          git commit -m "chore(release): prepare v${{ steps.bump.outputs.version_name }} (versionCode ${{ steps.bump.outputs.version_code }})"
+          git push origin HEAD:main

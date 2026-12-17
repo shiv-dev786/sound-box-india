@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.soundbox.india.core.common.Formatters
 import com.soundbox.india.core.model.StaffMember
 import com.soundbox.india.ui.components.ConfirmDialog
+import com.soundbox.india.ui.theme.SoundboxTheme
 
 @Composable
 fun TeamScreen(
@@ -231,13 +232,17 @@ private fun AddStaffDialog(
     onDismiss: () -> Unit,
     onAdd: (String, String, String) -> Unit
 ) {
+    val palette = SoundboxTheme.colors
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var role by remember { mutableStateOf("Staff") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add team member") },
+        containerColor = palette.card,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
+        title = { Text("Add team member", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(

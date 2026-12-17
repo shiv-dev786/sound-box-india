@@ -84,6 +84,12 @@ data class AppSettings(
     val deviceOnlyBackup: Boolean = true,
     val appLockEnabled: Boolean = false,
     val appLockTimeout: AppLockTimeout = AppLockTimeout.IMMEDIATE,
+    /** Opt-in: prevents recent-app screenshots, screen recording, and virtual-display capture on physical devices. */
+    val screenPrivacyEnabled: Boolean = false,
+    /** Masks payment amount and payer identity on lock-screen payment notifications. */
+    val hideLockscreenAmounts: Boolean = true,
+    /** Strictly disables all optional network features (including GitHub Release update checks). */
+    val offlineModeOnly: Boolean = false,
     // --- Full-Screen Payment Received Pop-Up ---
     val fullScreenPopupEnabled: Boolean = true,
     val popupAutoDismiss: PopupAutoDismiss = PopupAutoDismiss.FIFTEEN_SECONDS

@@ -2,7 +2,7 @@ package com.soundbox.india.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// --- Sound Box India Fintech Palette ---
+// --- Sound Box India Fintech Light Palette ---
 val NavyDeep = Color(0xFF0B1F43)
 val NavyMid = Color(0xFF142D55)
 val RoyalBlue = Color(0xFF1D4ED8)
@@ -32,21 +32,22 @@ val InfoBlueBg = Color(0xFFEFF6FF)
 val InfoBlueBorder = Color(0xFFBFDBFE)
 val InfoBlueText = Color(0xFF1E40AF)
 
-// --- Dark Mode Fintech Palette ---
-val DarkBg = Color(0xFF07142C)
-val DarkSurface = Color(0xFF102447)
-val DarkSurfaceElevated = Color(0xFF162F5B)
-val DarkBorder = Color(0xFF234173)
-val DarkTextPrimary = Color(0xFFF1F5FB)
-val DarkTextSecondary = Color(0xFF9CB0CC)
-val DarkEmeraldSoft = Color(0xFF0D3528)
-val DarkEmeraldBorder = Color(0xFF1A634C)
-val DarkSaffronSoft = Color(0xFF382012)
-val DarkSaffronBorder = Color(0xFF7D431E)
-val DarkDangerSoft = Color(0xFF38161C)
-val DarkDangerBorder = Color(0xFF7A2832)
-val DarkInfoBg = Color(0xFF122C58)
-val DarkInfoBorder = Color(0xFF2B569A)
+// --- Dark Mode Fintech Palette (#121212 / #1B1B1B / #242424) ---
+val DarkBg = Color(0xFF121212)
+val DarkSecondaryBg = Color(0xFF1B1B1B)
+val DarkSurface = Color(0xFF242424)
+val DarkSurfaceElevated = Color(0xFF1B1B1B)
+val DarkBorder = Color(0xFF383838)
+val DarkTextPrimary = Color(0xFFFFFFFF)
+val DarkTextSecondary = Color(0xFFBDBDBD)
+val DarkEmeraldSoft = Color(0xFF122C20)
+val DarkEmeraldBorder = Color(0xFF235C41)
+val DarkSaffronSoft = Color(0xFF2E1D12)
+val DarkSaffronBorder = Color(0xFF6B3B1B)
+val DarkDangerSoft = Color(0xFF311618)
+val DarkDangerBorder = Color(0xFF6E272B)
+val DarkInfoBg = Color(0xFF162438)
+val DarkInfoBorder = Color(0xFF2D4B73)
 val DarkInfoText = Color(0xFF93C5FD)
 
 val TricolorSaffron = Color(0xFFFF9933)

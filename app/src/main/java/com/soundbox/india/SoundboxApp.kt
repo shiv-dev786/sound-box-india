@@ -2,6 +2,7 @@ package com.soundbox.india
 
 import android.app.Application
 import com.soundbox.india.core.common.AppLog
+import com.soundbox.india.core.theme.ThemeManager
 import com.soundbox.india.di.AppContainer
 
 class SoundboxApp : Application() {
@@ -16,6 +17,9 @@ class SoundboxApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        runCatching {
+            ThemeManager.init(this)
+        }
         runCatching {
             container
         }.onFailure { error ->

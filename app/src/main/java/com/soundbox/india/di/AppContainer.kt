@@ -3,6 +3,9 @@ package com.soundbox.india.di
 import android.content.Context
 import com.soundbox.india.BuildConfig
 import com.soundbox.india.core.common.AppLog
+import com.soundbox.india.core.network.NetworkStatus
+import com.soundbox.india.core.network.NetworkStatusMonitor
+import com.soundbox.india.core.security.EncryptionStatus
 import com.soundbox.india.core.security.SecretBox
 import com.soundbox.india.data.CustomAppRepository
 import com.soundbox.india.data.LocalStorageManager
@@ -17,6 +20,7 @@ import com.soundbox.india.parsing.Deduplicator
 import com.soundbox.india.parsing.ParsingConfigLoader
 import com.soundbox.india.parsing.PaymentParser
 import com.soundbox.india.tts.AnnouncementQueue
+import com.soundbox.india.tts.OfflineVoiceStatus
 import com.soundbox.india.tts.TtsEngine
 import com.soundbox.india.tts.TtsInitStatus
 import com.soundbox.india.update.GitHubReleaseClient
@@ -46,6 +50,17 @@ class AppContainer(context: Context) {
     private val _startupWarnings = MutableStateFlow<List<String>>(emptyList())
     val startupWarnings: StateFlow<List<String>> = _startupWarnings.asStateFlow()
 
+    private val _encryptionStatus = MutableStateFlow(
+        EncryptionStatus(verifiedReady = false, hardwareBacked = false, fallbackActive = false)
+    )
+    val encryptionStatus: StateFlow<EncryptionStatus> = _encryptionStatus.asStateFlow()
+
+    val networkMonitor = NetworkStatusMonitor(appContext)
+    val networkStatus: StateFlow<NetworkStatus> = networkMonitor.status
+
+    @Volatile
+    private var offlineModeOnlySnapshot: Boolean = false
+
     val db: SoundboxDatabase = runCatching {
         SoundboxDatabase.open(appContext)
     }.getOrElse { error ->
@@ -57,7 +72,7 @@ class AppContainer(context: Context) {
     }
 
     val settings = SettingsRepository(appContext)
-    val transactions = TransactionRepository(db.transactionDao(), appScope)
+    val transactions = TransactionRepository(db.transactionDao(), appScope, db)
     val staff = StaffRepository(db.staffDao(), appScope)
     val customApps = CustomAppRepository(db.customAppDao(), appScope)
 
@@ -71,9 +86,17 @@ class AppContainer(context: Context) {
     /** Installed TTS voices for a language tag, for the voice picker. */
     suspend fun voicesFor(localeTag: String) = tts.voicesFor(localeTag)
 
+    suspend fun offlineVoiceStatus(localeTag: String): OfflineVoiceStatus = tts.offlineVoiceStatus(localeTag)
+
     fun audioOutputLabel(): String = tts.currentAudioOutputLabel()
 
     fun applySystemVolume(percent: Int) = tts.applySystemVolume(percent)
+
+    fun refreshEncryptionStatus(): EncryptionStatus {
+        val status = SecretBox.verifyEncryptionRoundTrip()
+        _encryptionStatus.value = status
+        return status
+    }
 
     fun dismissStartupWarning(message: String) {
         _startupWarnings.update { current -> current.filterNot { it == message } }
@@ -103,12 +126,21 @@ class AppContainer(context: Context) {
             owner = BuildConfig.UPDATE_GITHUB_OWNER,
             repo = BuildConfig.UPDATE_GITHUB_REPO
         ),
-        scope = appScope
+        scope = appScope,
+        networkMonitor = networkMonitor,
+        isOfflineModeOnly = { offlineModeOnlySnapshot }
     )
 
     internal val startupMaintenanceJob: kotlinx.coroutines.Job
 
     init {
+        appScope.launch {
+            settings.settings.collect { current ->
+                offlineModeOnlySnapshot = current.offlineModeOnly
+                detection.syncSettingsSnapshot(current.alertsEnabled, current.smsMode)
+            }
+        }
+
         appScope.launch {
             tts.initStatus.collect { status ->
                 if (status == TtsInitStatus.UNAVAILABLE) {
@@ -120,10 +152,17 @@ class AppContainer(context: Context) {
         }
 
         startupMaintenanceJob = appScope.launch {
-            val keystoreOk = withContext(Dispatchers.IO) { SecretBox.isKeystoreReady() }
-            if (!keystoreOk) {
+            val cryptoStatus = withContext(Dispatchers.IO) { refreshEncryptionStatus() }
+            if (!cryptoStatus.verifiedReady) {
                 addStartupWarning(
-                    "Device hardware keystore is unavailable; local standard storage fallback is active."
+                    "Android Keystore AES-256 verification failed; sensitive writes are blocked from plaintext fallback."
+                )
+            }
+
+            val dbHealthy = withContext(Dispatchers.IO) { SoundboxDatabase.verifyIntegrity(db) }
+            if (!dbHealthy) {
+                addStartupWarning(
+                    "Local database integrity check reported an issue. Please export or restore an encrypted backup."
                 )
             }
 
@@ -143,7 +182,10 @@ class AppContainer(context: Context) {
             runCatching { SecurityMaintenance.encryptPlaintextSecrets(db) }
                 .onFailure { AppLog.warn("init", "DB secret maintenance skipped safely", it) }
 
-            withContext(Dispatchers.IO) { purgeLegacyQrFiles() }
+            withContext(Dispatchers.IO) {
+                purgeLegacyQrFiles()
+                LocalStorageManager.clearDownloadedUpdates(appContext)
+            }
 
             // Warm the package cache so the first notification is not delayed.
             runCatching { detection.refreshCustomApps() }
@@ -155,7 +197,8 @@ class AppContainer(context: Context) {
     suspend fun clearAllData() = withContext(Dispatchers.IO) {
         runCatching { db.clearAllTables() }
             .onFailure { AppLog.warn("db", "Failed clearing database tables", it) }
-        LocalStorageManager.purgeTransientExports(appContext)
+        LocalStorageManager.clearAppCache(appContext)
+        LocalStorageManager.clearDownloadedUpdates(appContext)
         Unit
     }
 
@@ -172,6 +215,7 @@ class AppContainer(context: Context) {
     }
 
     fun shutdown() {
+        runCatching { networkMonitor.unregister() }
         runCatching { tts.shutdown() }
     }
 }

@@ -90,7 +90,9 @@ jobs:
             echo "::error::Resource shrinking (isShrinkResources = true) must be enabled in app/build.gradle.kts release buildType."
             exit 1
           fi
-          echo "[Config] Verified R8 minification & resource shrinking are enabled."
+          python3 scripts/bump_version.py validate
+          ./gradlew :app:validateReleaseVersion --no-daemon
+          echo "[Config] Verified R8 minification, resource shrinking, and SemVer version.properties."
 
       - name: Run unit tests
         run: |
@@ -158,34 +160,23 @@ jobs:
           DISPATCH_PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_release }}
         run: |
           set -euo pipefail
-          VER_NAME=$(python3 -c '
-          import re
-          txt = open("app/build.gradle.kts", encoding="utf-8").read()
-          m = re.search(r"versionName\s*=\s*\"([^\"]+)\"", txt)
-          print(m.group(1) if m else "")
-          ')
-          VER_CODE=$(python3 -c '
-          import re
-          txt = open("app/build.gradle.kts", encoding="utf-8").read()
-          m = re.search(r"versionCode\s*=\s*(\d+)", txt)
-          print(m.group(1) if m else "")
-          ')
+          python3 scripts/bump_version.py validate
+          eval "$(python3 scripts/bump_version.py print | sed -E 's/^versionName=/VER_NAME=/; s/^versionCode=/VER_CODE=/; s/^gitTag=/EXPECTED_TAG=/')"
           if [ -z "$VER_NAME" ] || [ -z "$VER_CODE" ]; then
-            echo "::error::Could not resolve versionName/versionCode from app/build.gradle.kts"
+            echo "::error::Could not resolve versionName/versionCode from version.properties"
             exit 1
           fi
 
-          EXPECTED_TAG="v${VER_NAME}"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME}"
             if [ "$TAG" != "$EXPECTED_TAG" ]; then
-              echo "::error::Git tag (${TAG}) does not match Gradle versionName (${EXPECTED_TAG}). Update versionName/versionCode before tagging."
+              echo "::error::Git tag (${TAG}) does not match version.properties (${EXPECTED_TAG}). Run scripts/bump_version.py before tagging."
               exit 1
             fi
           elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "$DISPATCH_TAG" ]; then
             TAG="$DISPATCH_TAG"
             if [ "$TAG" != "$EXPECTED_TAG" ]; then
-              echo "::error::Input release_tag (${TAG}) does not match Gradle versionName (${EXPECTED_TAG}). Update app/build.gradle.kts or leave release_tag blank."
+              echo "::error::Input release_tag (${TAG}) does not match version.properties (${EXPECTED_TAG}). Run scripts/bump_version.py or leave release_tag blank."
               exit 1
             fi
           else
@@ -230,13 +221,13 @@ jobs:
                   if bm:
                       latest_code = int(bm.group(1))
 
-          print(f"[Version Check] Local Gradle: v{ver_name} (versionCode={ver_code}) | Latest Published: {latest_tag or 'none'} (versionCode={latest_code})")
+          print(f"[Version Check] Local version.properties: v{ver_name} (versionCode={ver_code}) | Latest Published: {latest_tag or 'none'} (versionCode={latest_code})")
           if publish_intent and latest_code > 0:
               if event_name == "push" and tag_http == "200":
-                  print(f"::error::Release tag {tag} is already published on GitHub Releases (latest={latest_tag}, versionCode={latest_code}). Increment versionCode and versionName in app/build.gradle.kts before pushing a new release.")
+                  print(f"::error::Release tag {tag} is already published on GitHub Releases (latest={latest_tag}, versionCode={latest_code}). Increment version.properties with scripts/bump_version.py before pushing a new release.")
                   sys.exit(1)
               if ver_code <= latest_code and tag != latest_tag:
-                  print(f"::error::app/build.gradle.kts versionCode ({ver_code}) must be strictly higher than latest published versionCode ({latest_code}).")
+                  print(f"::error::version.properties versionCode ({ver_code}) must be strictly higher than latest published versionCode ({latest_code}).")
                   sys.exit(1)
           PY_CHECK
           rm -f "$LATEST_JSON" "$TAG_JSON"
@@ -441,7 +432,7 @@ jobs:
             echo "::error::APK versionName does not match ${VER_NAME}."
             exit 1
           fi
-          for FORBIDDEN in READ_SMS RECEIVE_SMS QUERY_ALL_PACKAGES MANAGE_EXTERNAL_STORAGE USE_FULL_SCREEN_INTENT FOREGROUND_SERVICE_SPECIAL_USE; do
+          for FORBIDDEN in READ_SMS RECEIVE_SMS REQUEST_INSTALL_PACKAGES WRITE_EXTERNAL_STORAGE QUERY_ALL_PACKAGES MANAGE_EXTERNAL_STORAGE USE_FULL_SCREEN_INTENT FOREGROUND_SERVICE_SPECIAL_USE; do
             if printf '%s\n' "$BADGING" | grep -q "$FORBIDDEN"; then
               echo "::error::Disallowed permission found in APK manifest: ${FORBIDDEN}"
               exit 1

@@ -64,4 +64,24 @@ class CustomAppRepository(
             emptyMap()
         }
     }
+
+    suspend fun importAll(apps: List<CustomUpiApp>): Int = withContext(Dispatchers.IO) {
+        if (apps.isEmpty()) return@withContext 0
+        val existing = snapshot().keys
+        var imported = 0
+        for (app in apps) {
+            val cleanPkg = app.packageName.trim()
+            if (cleanPkg.isEmpty() || cleanPkg in existing) continue
+            runCatching {
+                dao.insert(
+                    CustomAppEntity(
+                        packageName = cleanPkg,
+                        name = app.name.trim().ifBlank { cleanPkg }
+                    )
+                )
+                imported++
+            }.onFailure { AppLog.warn("db", "Skipped invalid custom app backup row", it) }
+        }
+        imported
+    }
 }

@@ -1,6 +1,7 @@
 package com.soundbox.india.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -21,16 +22,23 @@ import com.soundbox.india.core.model.ThemeMode
 import com.soundbox.india.core.model.Transaction
 import com.soundbox.india.core.model.UiLanguage
 import com.soundbox.india.core.model.VoiceGender
+import com.soundbox.india.core.network.NetworkStatus
+import com.soundbox.india.core.security.EncryptionStatus
+import com.soundbox.india.core.theme.ThemeManager
+import com.soundbox.india.data.BackupImportCounts
+import com.soundbox.india.data.BackupRestorePayload
 import com.soundbox.india.data.EncryptedBackupSummary
 import com.soundbox.india.data.LocalStorageManager
 import com.soundbox.india.data.SavedLocalFile
-import com.soundbox.india.data.db.SoundboxDatabase
+import com.soundbox.india.data.StorageBreakdown
 import com.soundbox.india.detection.MonitorController
 import com.soundbox.india.detection.PaymentMonitorService
 import com.soundbox.india.detection.PaymentNotificationListener
 import com.soundbox.india.tts.MerchantAnnouncementComposer
+import com.soundbox.india.tts.OfflineVoiceStatus
 import com.soundbox.india.tts.TtsVoiceOption
 import com.soundbox.india.update.UpdateState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,14 +47,25 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.math.BigDecimal
+
+sealed interface StartupUiState {
+    data object Loading : StartupUiState
+    data object Ready : StartupUiState
+    data class Error(val message: String) : StartupUiState
+}
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val container = (application as SoundboxApp).container
 
     val settings: StateFlow<AppSettings> = container.settings.settings
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            AppSettings(theme = ThemeManager.currentTheme(application))
+        )
 
     val transactions: StateFlow<List<Transaction>> = container.transactions.transactions
 
@@ -68,11 +87,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     val startupWarnings: StateFlow<List<String>> = container.startupWarnings
 
+    val networkStatus: StateFlow<NetworkStatus> = container.networkStatus
+
+    val encryptionStatus: StateFlow<EncryptionStatus> = container.encryptionStatus
+
     private val _listenerEnabled = MutableStateFlow(false)
     val listenerEnabled: StateFlow<Boolean> = _listenerEnabled.asStateFlow()
 
     private val _bootstrapped = MutableStateFlow(false)
     val bootstrapped: StateFlow<Boolean> = _bootstrapped.asStateFlow()
+
+    private val _startupUiState = MutableStateFlow<StartupUiState>(StartupUiState.Loading)
+    val startupUiState: StateFlow<StartupUiState> = _startupUiState.asStateFlow()
 
     private val _batteryExempt = MutableStateFlow(true)
     val batteryExempt: StateFlow<Boolean> = _batteryExempt.asStateFlow()
@@ -80,40 +106,85 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _ttsVoices = MutableStateFlow<List<TtsVoiceOption>>(emptyList())
     val ttsVoices: StateFlow<List<TtsVoiceOption>> = _ttsVoices.asStateFlow()
 
+    private val _offlineVoiceStatus = MutableStateFlow(OfflineVoiceStatus())
+    val offlineVoiceStatus: StateFlow<OfflineVoiceStatus> = _offlineVoiceStatus.asStateFlow()
+
     private val _audioOutput = MutableStateFlow("Phone Speaker")
     val audioOutput: StateFlow<String> = _audioOutput.asStateFlow()
 
     private val _storageSizeLabel = MutableStateFlow("0.0 MB")
     val storageSizeLabel: StateFlow<String> = _storageSizeLabel.asStateFlow()
 
+    private val _storageBreakdown = MutableStateFlow(StorageBreakdown())
+    val storageBreakdown: StateFlow<StorageBreakdown> = _storageBreakdown.asStateFlow()
+
     private val _savedFiles = MutableStateFlow<List<SavedLocalFile>>(emptyList())
     val savedFiles: StateFlow<List<SavedLocalFile>> = _savedFiles.asStateFlow()
 
     init {
+        bootstrapStartup()
+    }
+
+    private fun bootstrapStartup() {
+        _startupUiState.value = StartupUiState.Loading
         viewModelScope.launch {
-            runCatching { container.settings.current() }
-                .onFailure { AppLog.warn("init", "Bootstrap settings read failed; using defaults", it) }
-            _bootstrapped.value = true
+            try {
+                // Bounded local read guarantees startup never hangs indefinitely on slow storage.
+                withTimeoutOrNull(2_500L) {
+                    container.settings.current()
+                }
+                _bootstrapped.value = true
+                _startupUiState.value = StartupUiState.Ready
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                AppLog.warn("init", "Startup initialization failed", t)
+                _bootstrapped.value = false
+                _startupUiState.value = StartupUiState.Error(
+                    t.message?.takeIf { it.isNotBlank() }
+                        ?: "Could not initialize local storage. Existing data is safe — tap Retry."
+                )
+            }
         }
         refreshPermissions()
         refreshTtsVoices()
         refreshStorageSize()
         refreshSavedFiles()
+        refreshNetworkStatus()
+    }
+
+    fun retryStartup() {
+        bootstrapStartup()
+    }
+
+    fun forceReadyFallback() {
+        if (_startupUiState.value is StartupUiState.Loading) {
+            _bootstrapped.value = true
+            _startupUiState.value = StartupUiState.Ready
+        }
     }
 
     fun dismissStartupWarning(message: String) {
         container.dismissStartupWarning(message)
     }
 
+    fun refreshNetworkStatus() {
+        container.networkMonitor.refresh()
+    }
+
     fun refreshTtsVoices() {
         viewModelScope.launch {
+            val language = runCatching { container.settings.current().language }
+                .getOrDefault(Language.HINDI)
             val voices = runCatching {
-                val language = container.settings.current().language
                 container.voicesFor(language.localeTag)
             }.onFailure { error ->
                 AppLog.warn("tts", "Could not refresh TTS voices", error)
             }.getOrDefault(emptyList())
             _ttsVoices.value = voices
+            _offlineVoiceStatus.value = runCatching {
+                container.offlineVoiceStatus(language.localeTag)
+            }.getOrDefault(OfflineVoiceStatus())
         }
     }
 
@@ -128,6 +199,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _audioOutput.value = runCatching { container.audioOutputLabel() }.getOrDefault("Phone Speaker")
         refreshStorageSize()
         refreshSavedFiles()
+        refreshNetworkStatus()
     }
 
     fun refreshSavedFiles() {
@@ -142,6 +214,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun backupTransactionsNow(onComplete: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             val snapshot = container.transactions.transactions.value
+            val staffList = container.staff.staff.value
+            val customAppList = container.customApps.apps.value
             val currentSettings = container.settings.current()
             val activeShop = currentSettings.shopName.ifBlank { currentSettings.profileName }
             val result = withContext(Dispatchers.IO) {
@@ -149,28 +223,116 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     context = getApplication(),
                     transactions = snapshot,
                     shopName = activeShop,
-                    upiId = currentSettings.upiId
+                    upiId = currentSettings.upiId,
+                    shopLocation = currentSettings.shopLocation,
+                    staff = staffList,
+                    customApps = customAppList
                 )
             }
             refreshSavedFiles()
+            refreshStorageSize()
             onComplete(result.isSuccess)
+        }
+    }
+
+    fun exportPortableBackupToUri(
+        destinationUri: Uri,
+        passphrase: CharArray,
+        onComplete: (Result<Unit>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val snapshot = container.transactions.transactions.value
+            val staffList = container.staff.staff.value
+            val customAppList = container.customApps.apps.value
+            val currentSettings = container.settings.current()
+            val activeShop = currentSettings.shopName.ifBlank { currentSettings.profileName }
+            val passCopy = passphrase.copyOf()
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    LocalStorageManager.savePortableEncryptedBackupToUri(
+                        context = getApplication(),
+                        destinationUri = destinationUri,
+                        passphrase = passCopy,
+                        transactions = snapshot,
+                        shopName = activeShop,
+                        shopLocation = currentSettings.shopLocation,
+                        upiId = currentSettings.upiId,
+                        staff = staffList,
+                        customApps = customAppList
+                    )
+                }
+            } finally {
+                passCopy.fill('\u0000')
+                passphrase.fill('\u0000')
+            }
+            refreshStorageSize()
+            onComplete(result)
         }
     }
 
     fun restoreEncryptedBackup(
         file: SavedLocalFile,
+        passphrase: CharArray? = null,
         onComplete: (Result<Pair<EncryptedBackupSummary, Int>>) -> Unit = {}
     ) {
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                LocalStorageManager.readEncryptedBackupTransactions(getApplication(), file)
-                    .map { (summary, items) ->
-                        val imported = container.transactions.importBackup(items)
-                        summary to imported
+            val passCopy = passphrase?.copyOf()
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    LocalStorageManager.readBackupFromUri(
+                        context = getApplication(),
+                        uri = file.uri,
+                        fileName = file.name,
+                        passphrase = passCopy,
+                        fallbackModifiedMs = file.modifiedMs
+                    ).map { payload ->
+                        val counts = container.transactions.importBackupWithCounts(payload.transactions)
+                        container.staff.importAll(payload.staff)
+                        container.customApps.importAll(payload.customApps)
+                        restoreShopProfileIfEmpty(payload)
+                        payload.summary to counts.added
                     }
+                }
+            } finally {
+                passCopy?.fill('\u0000')
+                passphrase?.fill('\u0000')
             }
             refreshStorageSize()
             onComplete(result)
+        }
+    }
+
+    fun restoreBackupPayload(
+        payload: BackupRestorePayload,
+        onComplete: (Result<Pair<EncryptedBackupSummary, BackupImportCounts>>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val counts = container.transactions.importBackupWithCounts(payload.transactions)
+                    container.staff.importAll(payload.staff)
+                    container.customApps.importAll(payload.customApps)
+                    restoreShopProfileIfEmpty(payload)
+                    container.detection.refreshCustomApps()
+                    payload.summary to counts
+                }
+            }
+            refreshStorageSize()
+            onComplete(result)
+        }
+    }
+
+    private suspend fun restoreShopProfileIfEmpty(payload: BackupRestorePayload) {
+        val current = container.settings.current()
+        if (current.shopName.isBlank() && !payload.shopName.isNullOrBlank()) {
+            container.settings.setShopName(payload.shopName)
+            container.settings.setProfileName(payload.shopName)
+        }
+        if (current.shopLocation.isBlank() && !payload.shopLocation.isNullOrBlank()) {
+            container.settings.setShopLocation(payload.shopLocation)
+        }
+        if (current.upiId.isBlank() && !payload.upiId.isNullOrBlank()) {
+            container.settings.setUpiId(payload.upiId)
         }
     }
 
@@ -180,21 +342,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching { LocalStorageManager.deleteFile(getApplication(), file) }.getOrDefault(false)
             }
             refreshSavedFiles()
+            refreshStorageSize()
             onComplete(deleted)
+        }
+    }
+
+    fun clearCache(onComplete: (Int) -> Unit = {}) {
+        viewModelScope.launch {
+            val removed = withContext(Dispatchers.IO) {
+                LocalStorageManager.clearAppCache(getApplication())
+            }
+            refreshStorageSize()
+            onComplete(removed)
+        }
+    }
+
+    fun clearDownloadedUpdates(onComplete: (Int) -> Unit = {}) {
+        viewModelScope.launch {
+            val removed = withContext(Dispatchers.IO) {
+                LocalStorageManager.clearDownloadedUpdates(getApplication())
+            }
+            refreshStorageSize()
+            onComplete(removed)
         }
     }
 
     fun refreshStorageSize() {
         viewModelScope.launch {
-            val bytes = withContext(Dispatchers.IO) {
-                runCatching {
-                    val context = getApplication<Application>()
-                    val dbFile = context.getDatabasePath(SoundboxDatabase.DB_NAME)
-                    val walFile = java.io.File("${dbFile.path}-wal")
-                    val shmFile = java.io.File("${dbFile.path}-shm")
-                    listOf(dbFile, walFile, shmFile).sumOf { if (it.exists()) it.length() else 0L }
-                }.getOrDefault(0L)
+            val breakdown = withContext(Dispatchers.IO) {
+                LocalStorageManager.inspectStorage(
+                    context = getApplication(),
+                    settingsBytes = container.settings.storageSizeBytes()
+                )
             }
+            _storageBreakdown.value = breakdown
+            val bytes = breakdown.databaseBytes
             _storageSizeLabel.value = when {
                 bytes <= 0L -> "0 KB"
                 bytes < 1024 * 1024 -> "${(bytes / 1024).coerceAtLeast(1)} KB"
@@ -259,10 +441,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         container.settings.setNotificationPermissionAskedOnce(true)
     }
 
-    fun markSmsPermissionAsked() = viewModelScope.launch {
-        container.settings.setSmsPermissionAskedOnce(true)
-    }
-
     fun setLanguage(value: Language) = viewModelScope.launch {
         container.settings.setLanguage(value)
         refreshTtsVoices()
@@ -272,8 +450,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         container.settings.setUiLanguage(value)
     }
 
-    fun setTheme(value: ThemeMode) = viewModelScope.launch {
-        container.settings.setTheme(value)
+    fun setTheme(value: ThemeMode) {
+        ThemeManager.writeCachedTheme(getApplication(), value)
+        viewModelScope.launch {
+            container.settings.setTheme(value)
+        }
     }
 
     fun setUse24HourTime(value: Boolean) = viewModelScope.launch {
@@ -375,6 +556,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAppLockTimeout(value: AppLockTimeout) = viewModelScope.launch {
         container.settings.setAppLockTimeout(value)
+    }
+
+    fun setScreenPrivacyEnabled(value: Boolean) = viewModelScope.launch {
+        container.settings.setScreenPrivacyEnabled(value)
+    }
+
+    fun setHideLockscreenAmounts(value: Boolean) = viewModelScope.launch {
+        container.settings.setHideLockscreenAmounts(value)
+    }
+
+    fun setOfflineModeOnly(value: Boolean) = viewModelScope.launch {
+        container.settings.setOfflineModeOnly(value)
     }
 
     fun setFullScreenPopupEnabled(value: Boolean) = viewModelScope.launch {
@@ -542,17 +735,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkForUpdates() = container.updates.check()
 
-    fun downloadUpdate() = container.updates.downloadUpdate()
-
-    fun installUpdateNow() = container.updates.installUpdateNow()
-
-    fun refreshUpdateInstallPermission() = container.updates.refreshInstallPermission()
-
-    fun openUnknownSourcesSettings() = container.updates.openUnknownSourcesSettings()
-
     fun openOfficialReleasesPage() = container.updates.openOfficialReleasesPage()
-
-    fun cancelUpdateDownload() = container.updates.cancelActiveDownloadOrDismiss()
 
     fun dismissUpdate() = container.updates.dismiss()
 

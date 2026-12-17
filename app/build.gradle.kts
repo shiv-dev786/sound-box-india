@@ -42,6 +42,40 @@ val requireReleaseSigning =
     providers.environmentVariable("SOUNDBOX_REQUIRE_RELEASE_SIGNING").orNull.equals("true", ignoreCase = true) ||
         providers.gradleProperty("requireReleaseSigning").orNull.equals("true", ignoreCase = true)
 
+// Single source of truth for release versioning (version.properties).
+// Never incremented automatically on debug builds; supports explicit -Psoundbox.versionName / -Psoundbox.versionCode
+// only for isolated CI or release-verification builds.
+val versionPropertiesFile = rootProject.layout.projectDirectory.file("version.properties")
+val versionPropertiesText = providers.fileContents(versionPropertiesFile).asText.orNull
+    ?: throw GradleException(
+        "Missing version.properties at repository root. Define versionName=MAJOR.MINOR.PATCH and versionCode=<int>."
+    )
+val versionProperties = Properties().apply {
+    versionPropertiesText.reader().use { load(it) }
+}
+val overrideVersionName = providers.gradleProperty("soundbox.versionName").orNull?.trim()?.takeIf { it.isNotBlank() }
+val overrideVersionCode = providers.gradleProperty("soundbox.versionCode").orNull?.trim()?.takeIf { it.isNotBlank() }
+if ((overrideVersionName != null) != (overrideVersionCode != null)) {
+    throw GradleException("Both -Psoundbox.versionName and -Psoundbox.versionCode must be supplied together.")
+}
+
+val resolvedVersionName = overrideVersionName
+    ?: versionProperties.getProperty("versionName")?.trim().orEmpty()
+val semverRegex = Regex("^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$")
+if (!semverRegex.matches(resolvedVersionName)) {
+    throw GradleException(
+        "Invalid versionName '$resolvedVersionName' in version.properties. Must follow Semantic Versioning (MAJOR.MINOR.PATCH, e.g. 1.0.0)."
+    )
+}
+
+val resolvedVersionCodeRaw = overrideVersionCode
+    ?: versionProperties.getProperty("versionCode")?.trim().orEmpty()
+val resolvedVersionCode = resolvedVersionCodeRaw.toIntOrNull()
+    ?: throw GradleException("Invalid versionCode '$resolvedVersionCodeRaw' in version.properties. Must be an integer.")
+if (resolvedVersionCode < 7) {
+    throw GradleException("versionCode ($resolvedVersionCode) must never be reset below preserved baseline 7.")
+}
+
 // Public, release-only update repository. Configure in gradle.properties (never a token):
 //   soundbox.update.githubOwner=<owner>
 //   soundbox.update.githubRepo=<repo>
@@ -60,8 +94,8 @@ android {
         applicationId = "com.soundbox.india"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "1.0.1"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         buildConfigField("String", "UPDATE_GITHUB_OWNER", "\"${updateRepoProperty("soundbox.update.githubOwner", "shiv-dev786")}\"")
         buildConfigField("String", "UPDATE_GITHUB_REPO", "\"${updateRepoProperty("soundbox.update.githubRepo", "sound-box-india")}\"")
@@ -156,6 +190,16 @@ kotlin {
 ksp {
     // Checked-in schema history makes every future Room migration reviewable.
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+tasks.register("validateReleaseVersion") {
+    group = "verification"
+    description = "Validates SemVer versionName and monotonic versionCode in version.properties without mutating state."
+    val versionNameOut = resolvedVersionName
+    val versionCodeOut = resolvedVersionCode
+    doLast {
+        logger.lifecycle("[SoundBox Version] Validated versionName=$versionNameOut, versionCode=$versionCodeOut, tag=v$versionNameOut")
+    }
 }
 
 gradle.taskGraph.whenReady {

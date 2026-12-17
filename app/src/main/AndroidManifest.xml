@@ -6,10 +6,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Network is used only for the user-initiated GitHub Releases update check and download. -->
+    <!-- Network state check and optional user-initiated GitHub Releases version check only. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Used solely for user-initiated, SHA-256 & signing-key verified GitHub self-updates via PackageInstaller. -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <queries>
         <intent>
@@ -78,11 +77,6 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
-
-        <receiver
-            android:name=".update.UpdateInstallResultReceiver"
-            android:enabled="true"
-            android:exported="false" />
 
         <!-- Serves locally exported PDF/CSV reports and QR standees to system share/view handlers; not exported. -->
         <provider

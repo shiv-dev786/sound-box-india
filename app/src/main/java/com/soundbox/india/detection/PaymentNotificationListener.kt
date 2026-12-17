@@ -20,8 +20,18 @@ class PaymentNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         connected.value = true
-        runCatching { catchUp() }.onFailure { error ->
-            AppLog.warn("listener", "Notification catch-up failed", error)
+        val container = containerOrNull
+        if (container != null) {
+            container.appScope.launch {
+                runCatching { container.detection.refreshCustomApps() }
+                runCatching { catchUp() }.onFailure { error ->
+                    AppLog.warn("listener", "Notification catch-up failed", error)
+                }
+            }
+        } else {
+            runCatching { catchUp() }.onFailure { error ->
+                AppLog.warn("listener", "Notification catch-up failed", error)
+            }
         }
     }
 
@@ -44,6 +54,7 @@ class PaymentNotificationListener : NotificationListenerService() {
             if (notification.isOngoing) return@runCatching
             val androidNotification = notification.notification ?: return@runCatching
             if ((androidNotification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return@runCatching
+            if (androidNotification.category in IGNORED_CATEGORIES) return@runCatching
 
             // Read notification text only for apps this soundbox actually handles. Unsupported
             // notifications never have their content extracted.
@@ -97,6 +108,15 @@ class PaymentNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val CATCH_UP_WINDOW_MS = 10 * 60 * 1000L
+
+        private val IGNORED_CATEGORIES = setOf(
+            Notification.CATEGORY_CALL,
+            Notification.CATEGORY_ALARM,
+            Notification.CATEGORY_PROGRESS,
+            Notification.CATEGORY_SERVICE,
+            Notification.CATEGORY_TRANSPORT,
+            Notification.CATEGORY_SYSTEM
+        )
 
         private val connected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = connected.asStateFlow()

@@ -31,29 +31,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.soundbox.india.BuildConfig
+import com.soundbox.india.core.network.NetworkStatus
 import com.soundbox.india.ui.components.GlassCard
 import com.soundbox.india.ui.components.NeonButton
 import com.soundbox.india.ui.components.NeonHeader
@@ -73,30 +69,19 @@ fun UpdateScreen(
     ),
     onBack: () -> Unit,
     onCheck: () -> Unit,
-    onDownloadUpdate: () -> Unit = {},
-    onInstallUpdate: () -> Unit = {},
-    onOpenUnknownSourcesSettings: () -> Unit = {},
-    onRefreshInstallPermission: () -> Unit = {},
-    onCancelDownload: () -> Unit = {},
     onOpenReleasesPage: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    networkStatus: NetworkStatus = NetworkStatus(isOnline = true, transportLabel = "Online"),
+    offlineModeOnly: Boolean = false
 ) {
     BackHandler(onBack = onBack)
     val palette = SoundboxTheme.colors
 
     val latestVersionLabel = when (state) {
-        is UpdateState.Available -> "v${state.release.versionName} (Build ${state.release.versionCode})"
-        is UpdateState.Downloading -> "v${state.release.versionName} (Build ${state.release.versionCode})"
-        is UpdateState.Verifying -> "v${state.release.versionName} (Build ${state.release.versionCode})"
-        is UpdateState.ReadyToInstall -> "v${state.release.versionName} (Build ${state.release.versionCode})"
-        is UpdateState.PermissionRequired -> "v${state.release.versionName} (Build ${state.release.versionCode})"
-        is UpdateState.Installing -> "v${state.release.versionName} (Build ${state.release.versionCode})"
-        is UpdateState.Installed -> "v${state.release.versionName} (Build ${state.release.versionCode})"
-        is UpdateState.UpToDate -> state.latestVersionName?.let { name ->
-            val code = state.latestVersionCode?.takeIf { it > 0L }
-            if (code != null) "v$name (Build $code)" else "v$name"
-        } ?: "v${installedVersion.versionName} (Build ${installedVersion.versionCode})"
-        is UpdateState.Failed -> state.release?.let { "v${it.versionName} (Build ${it.versionCode})" }
+        is UpdateState.Available -> "v${state.release.versionName}"
+        is UpdateState.UpToDate -> state.latestVersionName?.let { name -> "v$name" }
+            ?: "v${installedVersion.versionName}"
+        is UpdateState.Failed -> state.release?.let { "v${it.versionName}" }
         else -> null
     }
 
@@ -106,21 +91,11 @@ fun UpdateScreen(
         UpdateState.Checking -> "Checking Updates" to palette.primaryAction
         is UpdateState.UpToDate -> "Already Updated" to palette.emeraldBright
         is UpdateState.Available -> "Update Available" to palette.emeraldBright
-        is UpdateState.Downloading -> "Downloading" to palette.primaryAction
-        is UpdateState.Verifying -> "Verifying Security" to palette.primaryAction
-        is UpdateState.ReadyToInstall -> "Download Complete" to palette.emeraldBright
-        is UpdateState.PermissionRequired -> "Permission Required" to palette.saffron
-        is UpdateState.Installing -> "Installing" to palette.primaryAction
-        is UpdateState.Installed -> "Already Updated" to palette.emeraldBright
         is UpdateState.Failed -> when (state.kind) {
             UpdateFailureKind.NETWORK_ERROR,
             UpdateFailureKind.API_UNAVAILABLE -> "Network Error" to palette.danger
-            UpdateFailureKind.VERIFICATION_FAILED,
-            UpdateFailureKind.SIGNATURE_MISMATCH -> "Verification Failed" to palette.danger
-            UpdateFailureKind.INSUFFICIENT_STORAGE -> "Storage Low" to palette.danger
-            UpdateFailureKind.ASSET_MISSING -> "APK Unavailable" to palette.saffron
-            UpdateFailureKind.USER_CANCELLED -> "Cancelled" to palette.saffron
-            UpdateFailureKind.INSTALL_FAILED -> "Install Failed" to palette.danger
+            UpdateFailureKind.VERIFICATION_FAILED -> "Verification Failed" to palette.danger
+            UpdateFailureKind.ASSET_MISSING -> "Release Pending" to palette.saffron
         }
     }
 
@@ -143,7 +118,7 @@ fun UpdateScreen(
             item {
                 NeonHeader(
                     title = "Sound Box India Update Center",
-                    subtitle = "आधिकारिक GitHub अपडेट और सुरक्षा सत्यापन",
+                    subtitle = "आधिकारिक GitHub अपडेट जांच और SHA-256 सत्यापन",
                     onBack = onBack
                 )
             }
@@ -163,7 +138,7 @@ fun UpdateScreen(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "v${installedVersion.versionName} (Build ${installedVersion.versionCode})",
+                                text = "v${installedVersion.versionName}",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = palette.textPrimary,
@@ -205,6 +180,21 @@ fun UpdateScreen(
                             modifier = Modifier.testTag("update_latest_version_text")
                         )
                     }
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = palette.cardBorder)
+                    Spacer(Modifier.height(8.dp))
+                    val isOfflineEffective = offlineModeOnly || !networkStatus.isOnline
+                    Text(
+                        text = when {
+                            offlineModeOnly -> "Strict Offline Mode enabled — all update network requests are blocked. Core voice alerts continue offline."
+                            !networkStatus.isOnline -> "Device is currently Offline — all payment voice alerts and local storage work normally without internet."
+                            else -> "Connection: ${networkStatus.transportLabel} (network used only when you tap Check Updates)"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isOfflineEffective) palette.saffron else palette.emerald,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("update_network_status_text")
+                    )
                 }
             }
 
@@ -217,7 +207,7 @@ fun UpdateScreen(
                     when (current) {
                         UpdateState.Idle -> StatusCard(
                             title = "अपडेट जांचने के लिए तैयार",
-                            detail = "आधिकारिक GitHub Releases (${BuildConfig.UPDATE_GITHUB_OWNER}/${BuildConfig.UPDATE_GITHUB_REPO}) से नया अपडेट और SHA-256 सत्यापन जांचें।",
+                            detail = "आधिकारिक GitHub Releases (${BuildConfig.UPDATE_GITHUB_OWNER}/${BuildConfig.UPDATE_GITHUB_REPO}) से नया अपडेट और SHA-256 सत्यापन विवरण जांचें।",
                             accent = palette.primaryAction,
                             statusIcon = Icons.Filled.Refresh
                         ) {
@@ -280,22 +270,39 @@ fun UpdateScreen(
                         is UpdateState.Available -> StatusCard(
                             title = "Update Available: v${current.release.versionName}",
                             detail = buildString {
-                                append("नया वर्ज़न (Build ${current.release.versionCode}) डाउनलोड के लिए तैयार है")
+                                append("नया वर्ज़न v${current.release.versionName} आधिकारिक GitHub Releases पर उपलब्ध है")
                                 if (current.release.apkSize > 0L) {
                                     append(" • आकार: ${UpdateLogic.formatBytes(current.release.apkSize)}")
                                 }
-                                append("। आपका मौजूदा डेटा और लेनदेन रिकॉर्ड सुरक्षित रहेंगे।")
+                                append("। ब्राउज़र में सुरक्षित HTTPS रिलीज़ पेज खुलेगा और आपका मौजूदा डेटा व लेनदेन सुरक्षित रहेंगे।")
                             },
                             accent = palette.emeraldBright,
                             statusIcon = Icons.Filled.Download
                         ) {
                             if (current.release.notes.isNotBlank()) {
                                 ReleaseNotes(current.release.notes)
-                                Spacer(Modifier.height(12.dp))
+                                Spacer(Modifier.height(10.dp))
+                            }
+                            current.release.sha256?.takeIf { it.isNotBlank() }?.let { digest ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = palette.emeraldSoft,
+                                    border = BorderStroke(1.dp, palette.emeraldBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Release SHA-256: ${digest.take(24)}…",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.emerald,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
                             }
                             NeonButton(
                                 text = "नया अपडेट डाउनलोड करें",
-                                onClick = onDownloadUpdate,
+                                onClick = onOpenReleasesPage,
                                 icon = Icons.Filled.Download,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -309,150 +316,14 @@ fun UpdateScreen(
                             )
                         }
 
-                        is UpdateState.Downloading -> StatusCard(
-                            title = "Downloading… (${current.progressPercent}%)",
-                            detail = if (current.totalBytes > 0L) {
-                                "${UpdateLogic.formatBytes(current.bytesDownloaded)} / ${UpdateLogic.formatBytes(current.totalBytes)} डाउनलोड हो चुका है"
-                            } else {
-                                "${UpdateLogic.formatBytes(current.bytesDownloaded)} डाउनलोड हो चुका है…"
-                            },
-                            accent = palette.primaryAction,
-                            busy = true
-                        ) {
-                            val progress = (current.progressPercent / 100f).coerceIn(0f, 1f)
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .testTag("update_download_progress_bar"),
-                                color = palette.emeraldBright,
-                                trackColor = palette.cardBorder
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            NeonOutlineButton(
-                                text = "डाउनलोड रद्द करें",
-                                onClick = onCancelDownload,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("update_cancel_download_button")
-                            )
-                        }
-
-                        is UpdateState.Verifying -> StatusCard(
-                            title = "Verifying APK Security…",
-                            detail = "SHA-256 चेकसम, पैकेज नाम, वर्ज़न कोड और साइनिंग सर्टिफिकेट सत्यापित किया जा रहा है।",
-                            accent = palette.primaryAction,
-                            busy = true
-                        ) {}
-
-                        is UpdateState.ReadyToInstall -> StatusCard(
-                            title = "Download Complete ✓",
-                            detail = "डाउनलोड और सुरक्षा सत्यापन पूरा हो गया है। अपडेट करने पर आपका सारा डेटा, QR और सेटिंग्स सुरक्षित रहेंगी।",
-                            accent = palette.emeraldBright,
-                            statusIcon = Icons.Filled.VerifiedUser
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = palette.emeraldSoft,
-                                border = BorderStroke(1.dp, palette.emeraldBorder),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "Verified Package: ${current.verifiedInfo.packageName} (Build ${current.verifiedInfo.versionCode})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = palette.emerald
-                                    )
-                                    Text(
-                                        text = "SHA-256: ${current.verifiedInfo.fileSha256.take(16)}… • Signing key matched ✓",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = palette.textSecondary
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            NeonButton(
-                                text = "इंस्टॉल करें",
-                                onClick = onInstallUpdate,
-                                icon = Icons.Filled.InstallMobile,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("update_screen_install_button")
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            NeonOutlineButton(
-                                text = "बाद में",
-                                onClick = onCancelDownload,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-
-                        is UpdateState.PermissionRequired -> StatusCard(
-                            title = "इंस्टॉल अनुमति आवश्यक है",
-                            detail = "सत्यापित अपडेट इंस्टॉल करने के लिए Android की 'Install unknown apps' सेटिंग में Sound Box India को अनुमति दें, फिर 'इंस्टॉल करें' दबाएं।",
-                            accent = palette.saffron,
-                            statusIcon = Icons.Filled.Settings
-                        ) {
-                            NeonButton(
-                                text = "सेटिंग्स खोलें",
-                                onClick = onOpenUnknownSourcesSettings,
-                                icon = Icons.Filled.Settings,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("update_open_unknown_sources_button")
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            NeonOutlineButton(
-                                text = "इंस्टॉल करें",
-                                onClick = {
-                                    onRefreshInstallPermission()
-                                    onInstallUpdate()
-                                },
-                                icon = Icons.Filled.InstallMobile,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("update_screen_install_button")
-                            )
-                        }
-
-                        is UpdateState.Installing -> StatusCard(
-                            title = "Installing Update…",
-                            detail = "कृपया Android सिस्टम इंस्टॉल संवाद (Confirm Update) में 'Update / Install' पर टैप करें।",
-                            accent = palette.primaryAction,
-                            busy = true
-                        ) {}
-
-                        is UpdateState.Installed -> StatusCard(
-                            title = "अपडेट पूरा हुआ ✓",
-                            detail = "Sound Box India v${current.release.versionName} इंस्टॉल हो गया है।",
-                            accent = palette.emeraldBright,
-                            statusIcon = Icons.Filled.CheckCircle
-                        ) {
-                            NeonOutlineButton(
-                                text = "अपडेट चेक करें",
-                                onClick = onCheck,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-
                         is UpdateState.Failed -> {
                             val title = when (current.kind) {
                                 UpdateFailureKind.NETWORK_ERROR,
                                 UpdateFailureKind.API_UNAVAILABLE -> "Network Error"
-                                UpdateFailureKind.VERIFICATION_FAILED,
-                                UpdateFailureKind.SIGNATURE_MISMATCH -> "Verification Failed"
-                                UpdateFailureKind.INSUFFICIENT_STORAGE -> "पर्याप्त स्टोरेज नहीं है"
-                                UpdateFailureKind.ASSET_MISSING -> "APK फ़ाइल उपलब्ध नहीं है"
-                                UpdateFailureKind.USER_CANCELLED -> "इंस्टॉलेशन रद्द किया गया"
-                                UpdateFailureKind.INSTALL_FAILED -> "इंस्टॉल त्रुटि"
+                                UpdateFailureKind.VERIFICATION_FAILED -> "Verification Failed"
+                                UpdateFailureKind.ASSET_MISSING -> "Release Pending"
                             }
-                            val accentColor = if (current.kind == UpdateFailureKind.USER_CANCELLED || current.kind == UpdateFailureKind.ASSET_MISSING) {
+                            val accentColor = if (current.kind == UpdateFailureKind.ASSET_MISSING) {
                                 palette.saffron
                             } else {
                                 palette.danger
@@ -469,41 +340,15 @@ fun UpdateScreen(
                                 accent = accentColor,
                                 statusIcon = errIcon
                             ) {
-                                val ready = current.verifiedReadyApk
-                                if (ready != null) {
-                                    NeonButton(
-                                        text = "इंस्टॉल करें",
-                                        onClick = onInstallUpdate,
-                                        icon = Icons.Filled.InstallMobile,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("update_screen_install_button")
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                } else if (current.release != null && !current.release.apkUrl.isNullOrBlank() &&
-                                    current.kind != UpdateFailureKind.VERIFICATION_FAILED &&
-                                    current.kind != UpdateFailureKind.SIGNATURE_MISMATCH
-                                ) {
-                                    NeonButton(
-                                        text = "नया अपडेट डाउनलोड करें",
-                                        onClick = onDownloadUpdate,
-                                        icon = Icons.Filled.Download,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("update_screen_download_button")
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                } else {
-                                    NeonButton(
-                                        text = "अपडेट चेक करें",
-                                        onClick = onCheck,
-                                        icon = Icons.Filled.Refresh,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("update_screen_check_button")
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                }
+                                NeonButton(
+                                    text = "अपडेट चेक करें",
+                                    onClick = onCheck,
+                                    icon = Icons.Filled.Refresh,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("update_screen_check_button")
+                                )
+                                Spacer(Modifier.height(8.dp))
                                 NeonOutlineButton(
                                     text = "GitHub Releases पेज खोलें",
                                     onClick = onOpenReleasesPage,
@@ -533,7 +378,7 @@ fun UpdateScreen(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = "सुरक्षित GitHub अपडेट: केवल HTTPS आधिकारिक GitHub Releases से डाउनलोड, SHA-256 चेकसम, पैकेज नाम, उच्च versionCode और ऐप साइनिंग सर्टिफिकेट सत्यापन के बाद ही सिस्टम प्रॉम्प्ट से इंस्टॉल किया जाता है।",
+                            text = "Play Protect सुरक्षित अपडेट: ऐप के अंदर कोई APK डाउनलोड या इन-ऐप इंस्टॉलर नहीं चलता। केवल आधिकारिक HTTPS GitHub Releases पेज ब्राउज़र में खुलता है और SHA-256 सत्यापन विवरण दिखाया जाता है।",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textSecondary
                         )

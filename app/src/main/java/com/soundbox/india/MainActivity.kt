@@ -2,11 +2,14 @@ package com.soundbox.india
 
 import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.graphics.drawable.ColorDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.OpenableColumns
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -23,7 +26,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +35,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -41,6 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
@@ -69,14 +75,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -91,11 +101,15 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.soundbox.india.core.common.AppLog
+import com.soundbox.india.core.common.Formatters
 import com.soundbox.india.core.model.AppLockTimeout
 import com.soundbox.india.core.model.ThemeMode
 import com.soundbox.india.core.model.UiLanguage
 import com.soundbox.india.core.security.AppLockHelper
 import com.soundbox.india.core.security.AppLockTimeoutPolicy
+import com.soundbox.india.core.theme.ThemeManager
+import com.soundbox.india.data.BackupPassphraseRequiredException
+import com.soundbox.india.data.BackupRestorePayload
 import com.soundbox.india.data.EncryptedBackupSummary
 import com.soundbox.india.data.LocalStorageManager
 import com.soundbox.india.data.SavedLocalFile
@@ -104,7 +118,10 @@ import com.soundbox.india.detection.MonitorController
 import com.soundbox.india.detection.PaymentPopupNotifier
 import com.soundbox.india.detection.PermissionStatusHelper
 import com.soundbox.india.ui.AppViewModel
+import com.soundbox.india.ui.BackupPassphraseCreateDialog
+import com.soundbox.india.ui.BackupPassphraseUnlockDialog
 import com.soundbox.india.ui.RestoreBackupConfirmDialog
+import com.soundbox.india.ui.StartupUiState
 import com.soundbox.india.ui.UpdateAvailableDialog
 import com.soundbox.india.ui.VerifiedBackupDialog
 import com.soundbox.india.ui.components.NeonBackground
@@ -136,9 +153,11 @@ import com.soundbox.india.ui.screens.VoiceScreen
 import com.soundbox.india.ui.screens.WelcomeScreen
 import com.soundbox.india.ui.shareText
 import com.soundbox.india.ui.theme.NavyDeep
+import com.soundbox.india.ui.theme.NavyMid
 import com.soundbox.india.ui.theme.SoundboxTheme
 import com.soundbox.india.update.UpdateState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -147,23 +166,47 @@ class MainActivity : FragmentActivity() {
     private var pendingRoute by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val initialThemeMode = ThemeManager.init(this)
+        val initialDark = ThemeManager.isDarkTheme(this, initialThemeMode)
         super.onCreate(savedInstanceState)
         pendingRoute = sanitizeInitialRoute(intent?.getStringExtra(EXTRA_INITIAL_ROUTE))
         runCatching {
+            window?.setBackgroundDrawable(
+                ColorDrawable(if (initialDark) 0xFF121212.toInt() else 0xFFF3F6FC.toInt())
+            )
             enableEdgeToEdge(
                 statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-                navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                navigationBarStyle = if (initialDark) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
             )
         }.onFailure { error ->
             AppLog.warn("ui", "Could not enable edge-to-edge system bars", error)
         }
         setContent {
-            val viewModel: AppViewModel = viewModel(factory = AppViewModel.factory(application))
-            SoundboxRoot(
-                viewModel = viewModel,
-                requestedRoute = pendingRoute,
-                onRouteConsumed = { pendingRoute = null }
-            )
+            var retryAttempt by remember { mutableIntStateOf(0) }
+            val containerAttempt = remember(retryAttempt) {
+                runCatching { (application as SoundboxApp).container }
+            }
+            val initError = containerAttempt.exceptionOrNull()
+            if (initError != null) {
+                SoundboxTheme(themeMode = initialThemeMode) {
+                    StartupErrorScreen(
+                        message = initError.message?.takeIf { it.isNotBlank() }
+                            ?: "Unable to open local storage. Your existing data is preserved.",
+                        onRetry = { retryAttempt += 1 }
+                    )
+                }
+            } else {
+                val viewModel: AppViewModel = viewModel(factory = AppViewModel.factory(application))
+                SoundboxRoot(
+                    viewModel = viewModel,
+                    requestedRoute = pendingRoute,
+                    onRouteConsumed = { pendingRoute = null }
+                )
+            }
         }
     }
 
@@ -230,10 +273,18 @@ private fun SoundboxRoot(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val bootstrapped by viewModel.bootstrapped.collectAsStateWithLifecycle()
+    val startupUiState by viewModel.startupUiState.collectAsStateWithLifecycle()
     val listenerEnabled by viewModel.listenerEnabled.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = context as? FragmentActivity
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(startupUiState) {
+        if (startupUiState is StartupUiState.Loading) {
+            delay(3_000L)
+            viewModel.forceReadyFallback()
+        }
+    }
 
     var fullScreenIntentAllowed by remember { mutableStateOf(PaymentPopupNotifier.canUseFullScreenIntent(context)) }
     var screenLockAvailable by remember { mutableStateOf(AppLockHelper.canAuthenticate(context)) }
@@ -339,6 +390,10 @@ private fun SoundboxRoot(
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     val now = SystemClock.elapsedRealtime()
+                    if (authPromptVisible && now - lastAuthPromptMs > 15_000L) {
+                        authPromptVisible = false
+                    }
+                    viewModel.refreshNetworkStatus()
                     if (settings.appLockEnabled && appUnlocked && lastBackgroundedElapsedMs > 0L) {
                         if (AppLockTimeoutPolicy.shouldRelock(
                                 timeout = settings.appLockTimeout,
@@ -354,13 +409,15 @@ private fun SoundboxRoot(
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.refreshPermissions()
-                    viewModel.refreshUpdateInstallPermission()
                     fullScreenIntentAllowed = PaymentPopupNotifier.canUseFullScreenIntent(context)
                     screenLockAvailable = AppLockHelper.canAuthenticate(context)
                     permissionRefreshTick += 1
                 }
                 Lifecycle.Event.ON_STOP -> {
                     val changingConfig = activity?.isChangingConfigurations == true
+                    if (!changingConfig && !settings.appLockEnabled) {
+                        authPromptVisible = false
+                    }
                     if (settings.appLockEnabled && !authPromptVisible && !changingConfig && appUnlocked) {
                         lastBackgroundedElapsedMs = SystemClock.elapsedRealtime()
                         if (settings.appLockTimeout == AppLockTimeout.IMMEDIATE) {
@@ -381,12 +438,6 @@ private fun SoundboxRoot(
         permissionRefreshTick += 1
     }
 
-    val smsPermissionsLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        permissionRefreshTick += 1
-    }
-
     fun requestPostNotificationsPermission() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         viewModel.markNotificationPermissionAsked()
@@ -397,36 +448,52 @@ private fun SoundboxRoot(
         }
     }
 
-    fun requestSmsRuntimeOrBackup() {
-        if (PermissionStatusHelper.isSmsManifestDeclared(context)) {
-            viewModel.markSmsPermissionAsked()
-            runCatching {
-                smsPermissionsLauncher.launch(
-                    arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
-                )
-            }.onFailure { error ->
-                AppLog.warn("ui", "SMS runtime permission prompt unavailable", error)
-            }
-        } else {
-            Toast.makeText(
-                context,
-                "Play नीति के अनुसार READ_SMS अनुपलब्ध है — Notification-Based Bank SMS बैकअप का उपयोग करें।",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-
     LaunchedEffect(bootstrapped, settings.appLockEnabled) {
         screenLockAvailable = AppLockHelper.canAuthenticate(context)
     }
 
-    LaunchedEffect(bootstrapped, settings.onboardingComplete, onboardingStep) {
-        if (bootstrapped && !settings.onboardingComplete) {
-            activity?.let { act ->
-                runCatching {
+    LaunchedEffect(activity, settings.screenPrivacyEnabled, settings.appLockEnabled, appUnlocked) {
+        val act = activity ?: return@LaunchedEffect
+        val enforceSecure = settings.screenPrivacyEnabled || (settings.appLockEnabled && !appUnlocked)
+        withContext(Dispatchers.Main.immediate) {
+            val window = act.window ?: return@withContext
+            if (enforceSecure) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
+    val resolvedRootDark = when (settings.theme) {
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
+    LaunchedEffect(resolvedRootDark, bootstrapped, settings.onboardingComplete, onboardingStep) {
+        val act = activity ?: return@LaunchedEffect
+        withContext(Dispatchers.Main.immediate) {
+            runCatching {
+                act.window?.setBackgroundDrawable(
+                    ColorDrawable(if (resolvedRootDark) 0xFF121212.toInt() else 0xFFF3F6FC.toInt())
+                )
+                if (bootstrapped && !settings.onboardingComplete) {
                     act.enableEdgeToEdge(
                         statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-                        navigationBarStyle = if (onboardingStep == OnboardingStep.WELCOME) {
+                        navigationBarStyle = if (resolvedRootDark || onboardingStep == OnboardingStep.WELCOME) {
+                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                        }
+                    )
+                } else if (!bootstrapped || startupUiState is StartupUiState.Error || (settings.appLockEnabled && !appUnlocked)) {
+                    act.enableEdgeToEdge(
+                        statusBarStyle = if (resolvedRootDark || !bootstrapped) {
+                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                        },
+                        navigationBarStyle = if (resolvedRootDark || !bootstrapped) {
                             SystemBarStyle.dark(AndroidColor.TRANSPARENT)
                         } else {
                             SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
@@ -441,14 +508,12 @@ private fun SoundboxRoot(
         permissionRefreshTick,
         listenerEnabled,
         settings.notificationPermissionAskedOnce,
-        settings.smsPermissionAskedOnce,
         settings.smsMode
     ) {
         PermissionStatusHelper.snapshot(
             context = context,
             activity = activity,
             notificationAskedOnce = settings.notificationPermissionAskedOnce,
-            smsAskedOnce = settings.smsPermissionAskedOnce,
             smsModeEnabled = settings.smsMode
         )
     }
@@ -457,12 +522,12 @@ private fun SoundboxRoot(
         val palette = SoundboxTheme.colors
         NeonBackground {
             when {
-                !bootstrapped -> Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = palette.primaryAction)
-                }
+                startupUiState is StartupUiState.Error -> StartupErrorScreen(
+                    message = (startupUiState as StartupUiState.Error).message,
+                    onRetry = { viewModel.retryStartup() }
+                )
+
+                !bootstrapped || startupUiState is StartupUiState.Loading -> BrandedStartupLoadingScreen()
 
                 settings.appLockEnabled && !appUnlocked -> LockGateOverlay(
                     lockMessage = appLockError?.takeIf { it.isNotBlank() }
@@ -520,7 +585,6 @@ private fun SoundboxRoot(
                                         context.startActivity(MonitorController.listenerSettingsIntent(context))
                                     }
                                 },
-                                onRequestSmsPermission = { requestSmsRuntimeOrBackup() },
                                 onToggleSmsNotificationBackup = { enable ->
                                     viewModel.setSmsMode(enable)
                                     permissionRefreshTick += 1
@@ -551,7 +615,6 @@ private fun SoundboxRoot(
                     fullScreenIntentAllowed = fullScreenIntentAllowed,
                     permissionSnapshot = permissionSnapshot,
                     onRequestPostNotifications = { requestPostNotificationsPermission() },
-                    onRequestSmsPermission = { requestSmsRuntimeOrBackup() },
                     onRefreshPermissions = {
                         viewModel.refreshPermissions()
                         permissionRefreshTick += 1
@@ -562,6 +625,105 @@ private fun SoundboxRoot(
                     onRequestDisableAppLock = { requestDisableAppLock() }
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun BrandedStartupLoadingScreen() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(NavyDeep, NavyMid)))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .testTag("startup_loading_screen"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.padding(32.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = NavyDeep,
+                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.25f)),
+                modifier = Modifier.size(80.dp)
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_brand_logo),
+                    contentDescription = "Sound Box India icon",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Text(
+                text = "Sound Box India",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFFF6C343)
+            )
+            Text(
+                text = "100% Offline • Local Payment Ledger",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFFA7F3D0),
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(4.dp))
+            CircularProgressIndicator(
+                color = Color(0xFF22C55E),
+                strokeWidth = 3.dp,
+                modifier = Modifier.size(32.dp)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun StartupErrorScreen(
+    message: String,
+    onRetry: () -> Unit
+) {
+    val palette = SoundboxTheme.colors
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .testTag("startup_error_screen"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.padding(28.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.ErrorOutline,
+                contentDescription = "Startup error",
+                tint = palette.saffron,
+                modifier = Modifier.size(48.dp)
+            )
+            Text(
+                text = "Unable to Open Sound Box India",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.textSecondary,
+                textAlign = TextAlign.Center
+            )
+            SaffronButton(
+                text = "Retry",
+                onClick = onRetry,
+                modifier = Modifier.testTag("startup_retry_button")
+            )
         }
     }
 }
@@ -631,7 +793,6 @@ private fun MainScaffold(
     fullScreenIntentAllowed: Boolean,
     permissionSnapshot: com.soundbox.india.detection.PermissionCenterSnapshot,
     onRequestPostNotifications: () -> Unit,
-    onRequestSmsPermission: () -> Unit,
     onRefreshPermissions: () -> Unit,
     requestedRoute: String?,
     onRouteConsumed: () -> Unit,
@@ -654,6 +815,10 @@ private fun MainScaffold(
     val ttsVoices by viewModel.ttsVoices.collectAsStateWithLifecycle()
     val audioOutput by viewModel.audioOutput.collectAsStateWithLifecycle()
     val storageSizeLabel by viewModel.storageSizeLabel.collectAsStateWithLifecycle()
+    val storageBreakdown by viewModel.storageBreakdown.collectAsStateWithLifecycle()
+    val networkStatus by viewModel.networkStatus.collectAsStateWithLifecycle()
+    val encryptionStatus by viewModel.encryptionStatus.collectAsStateWithLifecycle()
+    val offlineVoiceStatus by viewModel.offlineVoiceStatus.collectAsStateWithLifecycle()
     val savedFiles by viewModel.savedFiles.collectAsStateWithLifecycle()
     val startupWarnings by viewModel.startupWarnings.collectAsStateWithLifecycle()
     val activePopup by viewModel.activePopup.collectAsStateWithLifecycle()
@@ -664,8 +829,94 @@ private fun MainScaffold(
 
     var selectedTxId by rememberSaveable { mutableStateOf<Long?>(null) }
     var verifiedBackupDialog by remember { mutableStateOf<EncryptedBackupSummary?>(null) }
-    var pendingRestore by remember { mutableStateOf<Pair<SavedLocalFile, EncryptedBackupSummary>?>(null) }
+    var pendingRestore by remember { mutableStateOf<Pair<SavedLocalFile, BackupRestorePayload>?>(null) }
+    var showCreatePortablePassphraseDialog by remember { mutableStateOf(false) }
+    var pendingPortablePassphrase by remember { mutableStateOf<CharArray?>(null) }
+    var pendingPassphraseUnlock by remember { mutableStateOf<Triple<Uri, String, Boolean>?>(null) }
+    var passphraseUnlockError by remember { mutableStateOf<String?>(null) }
     var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            pendingPortablePassphrase?.fill('\u0000')
+            pendingPortablePassphrase = null
+        }
+    }
+
+    fun resolveDisplayName(uri: Uri): String {
+        val queried = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+            }
+        }.getOrNull()
+        return queried?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: "selected_backup.sbx"
+    }
+
+    val exportPortableBackupLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val passphrase = pendingPortablePassphrase
+        pendingPortablePassphrase = null
+        if (uri == null || passphrase == null) {
+            passphrase?.fill('\u0000')
+            return@rememberLauncherForActivityResult
+        }
+        viewModel.exportPortableBackupToUri(uri, passphrase) { result ->
+            result.onSuccess {
+                Toast.makeText(
+                    context,
+                    "Portable encrypted backup (.sbx) saved ✓",
+                    Toast.LENGTH_LONG
+                ).show()
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    err.message ?: "Could not export portable backup",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    val importBackupLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val fileName = resolveDisplayName(uri)
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                LocalStorageManager.readBackupFromUri(
+                    context = context,
+                    uri = uri,
+                    fileName = fileName
+                )
+            }
+            result.onSuccess { payload ->
+                pendingRestore = SavedLocalFile(
+                    id = uri.toString(),
+                    name = fileName,
+                    uri = uri,
+                    sizeBytes = 0L,
+                    modifiedMs = System.currentTimeMillis(),
+                    mimeType = "application/octet-stream"
+                ) to payload
+            }.onFailure { err ->
+                if (err is BackupPassphraseRequiredException) {
+                    passphraseUnlockError = null
+                    pendingPassphraseUnlock = Triple(uri, fileName, true)
+                } else {
+                    Toast.makeText(
+                        context,
+                        err.message ?: "Selected backup file is corrupted or unsupported",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: "home"
@@ -740,16 +991,26 @@ private fun MainScaffold(
     fun promptRestoreBackup(file: SavedLocalFile) {
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                LocalStorageManager.verifyEncryptedBackup(context, file)
+                LocalStorageManager.readBackupFromUri(
+                    context = context,
+                    uri = file.uri,
+                    fileName = file.name,
+                    fallbackModifiedMs = file.modifiedMs
+                )
             }
-            result.onSuccess { summary ->
-                pendingRestore = file to summary
-            }.onFailure {
-                Toast.makeText(
-                    context,
-                    "Encrypted backup could not be verified on this device",
-                    Toast.LENGTH_LONG
-                ).show()
+            result.onSuccess { payload ->
+                pendingRestore = file to payload
+            }.onFailure { err ->
+                if (err is BackupPassphraseRequiredException) {
+                    passphraseUnlockError = null
+                    pendingPassphraseUnlock = Triple(file.uri, file.name, true)
+                } else {
+                    Toast.makeText(
+                        context,
+                        err.message ?: "Encrypted backup could not be verified on this device",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
         }
     }
@@ -775,18 +1036,23 @@ private fun MainScaffold(
                     ).show()
                 }
             }
-        } else if (file.name.endsWith(".enc", ignoreCase = true)) {
+        } else if (LocalStorageManager.isRestoreBackupFile(file.name)) {
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     LocalStorageManager.verifyEncryptedBackup(context, file)
                 }
                 result.onSuccess { summary -> verifiedBackupDialog = summary }
-                    .onFailure {
-                        Toast.makeText(
-                            context,
-                            "Encrypted backup could not be verified on this device",
-                            Toast.LENGTH_LONG
-                        ).show()
+                    .onFailure { err ->
+                        if (err is BackupPassphraseRequiredException) {
+                            passphraseUnlockError = null
+                            pendingPassphraseUnlock = Triple(file.uri, file.name, false)
+                        } else {
+                            Toast.makeText(
+                                context,
+                                err.message ?: "Encrypted backup could not be verified on this device",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
             }
         } else {
@@ -1015,7 +1281,9 @@ private fun MainScaffold(
                             onOpenQrManagement = { navController.navigate("my-qr") },
                             onOpenPrivacySecurity = { navController.navigate("privacy-security") },
                             onOpenBackupRestore = { navController.navigate("backup-restore") },
-                            onOpenAbout = { navController.navigate("about") }
+                            onOpenAbout = { navController.navigate("about") },
+                            onSelectTheme = { viewModel.setTheme(it) },
+                            networkStatus = networkStatus
                         )
                     }
 
@@ -1030,7 +1298,6 @@ private fun MainScaffold(
                                     context.startActivity(MonitorController.listenerSettingsIntent(context))
                                 }
                             },
-                            onRequestSmsPermission = onRequestSmsPermission,
                             onToggleSmsNotificationBackup = { handleToggleBankSmsBackup(it) },
                             onRequestPostNotifications = onRequestPostNotifications,
                             onOpenBatterySettings = { openBatterySettings() },
@@ -1225,7 +1492,32 @@ private fun MainScaffold(
                             onRestoreBackupFile = { promptRestoreBackup(it) },
                             onClearTransactionHistory = { viewModel.clearTransactions() },
                             onClearAlertHistory = { viewModel.clearAlertHistory() },
-                            onResetApp = { viewModel.resetEverything() }
+                            onResetApp = { viewModel.resetEverything() },
+                            encryptionStatus = encryptionStatus,
+                            storageBreakdown = storageBreakdown,
+                            networkStatus = networkStatus,
+                            offlineVoiceStatus = offlineVoiceStatus,
+                            onToggleScreenPrivacy = { viewModel.setScreenPrivacyEnabled(it) },
+                            onToggleHideLockscreenAmounts = { viewModel.setHideLockscreenAmounts(it) },
+                            onToggleOfflineModeOnly = { viewModel.setOfflineModeOnly(it) },
+                            onClearCache = {
+                                viewModel.clearCache { removed ->
+                                    Toast.makeText(
+                                        context,
+                                        "Cleared cache ($removed temporary files removed)",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            onClearDownloadedUpdates = {
+                                viewModel.clearDownloadedUpdates { removed ->
+                                    Toast.makeText(
+                                        context,
+                                        if (removed > 0) "Removed $removed legacy update file(s)" else "No legacy update cache files found",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
                         )
                     }
                     composable("privacy-security") { privacyComposable() }
@@ -1245,7 +1537,34 @@ private fun MainScaffold(
                             onExportCsvAll = { handleExportCsv(it) },
                             onRefreshSavedFiles = { viewModel.refreshSavedFiles() },
                             onOpenSavedFile = { handleOpenSavedFile(it) },
-                            onDeleteSavedFile = { handleDeleteSavedFile(it) }
+                            onDeleteSavedFile = { handleDeleteSavedFile(it) },
+                            storageBreakdown = storageBreakdown,
+                            onExportPortableBackup = { showCreatePortablePassphraseDialog = true },
+                            onImportBackupFromPicker = {
+                                runCatching {
+                                    importBackupLauncher.launch(arrayOf("*/*"))
+                                }.onFailure {
+                                    Toast.makeText(context, "Could not open file picker", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onClearCache = {
+                                viewModel.clearCache { removed ->
+                                    Toast.makeText(
+                                        context,
+                                        "Cleared cache ($removed temporary files removed)",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            onClearDownloadedUpdates = {
+                                viewModel.clearDownloadedUpdates { removed ->
+                                    Toast.makeText(
+                                        context,
+                                        if (removed > 0) "Removed $removed legacy update file(s)" else "No legacy update cache files found",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
                         )
                     }
 
@@ -1315,13 +1634,10 @@ private fun MainScaffold(
                             installedVersion = viewModel.installedAppVersion(),
                             onBack = { navController.popBackStack() },
                             onCheck = { viewModel.checkForUpdates() },
-                            onDownloadUpdate = { viewModel.downloadUpdate() },
-                            onInstallUpdate = { viewModel.installUpdateNow() },
-                            onOpenUnknownSourcesSettings = { viewModel.openUnknownSourcesSettings() },
-                            onRefreshInstallPermission = { viewModel.refreshUpdateInstallPermission() },
-                            onCancelDownload = { viewModel.cancelUpdateDownload() },
                             onOpenReleasesPage = { viewModel.openOfficialReleasesPage() },
-                            onDismiss = { viewModel.dismissUpdate() }
+                            onDismiss = { viewModel.dismissUpdate() },
+                            networkStatus = networkStatus,
+                            offlineModeOnly = settings.offlineModeOnly
                         )
                     }
 
@@ -1368,22 +1684,86 @@ private fun MainScaffold(
         )
     }
 
-    pendingRestore?.let { (file, summary) ->
+    if (showCreatePortablePassphraseDialog) {
+        BackupPassphraseCreateDialog(
+            onConfirm = { chars ->
+                showCreatePortablePassphraseDialog = false
+                pendingPortablePassphrase?.fill('\u0000')
+                pendingPortablePassphrase = chars
+                val suggestedName = "SoundBoxIndia_Backup_${Formatters.dayKey(System.currentTimeMillis())}.sbx"
+                runCatching {
+                    exportPortableBackupLauncher.launch(suggestedName)
+                }.onFailure {
+                    pendingPortablePassphrase?.fill('\u0000')
+                    pendingPortablePassphrase = null
+                    Toast.makeText(context, "Could not open save dialog", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { showCreatePortablePassphraseDialog = false }
+        )
+    }
+
+    pendingPassphraseUnlock?.let { (uri, fileName, forRestore) ->
+        BackupPassphraseUnlockDialog(
+            fileName = fileName,
+            errorMessage = passphraseUnlockError,
+            onUnlock = { passphrase ->
+                scope.launch {
+                    val result = try {
+                        withContext(Dispatchers.IO) {
+                            LocalStorageManager.readBackupFromUri(
+                                context = context,
+                                uri = uri,
+                                fileName = fileName,
+                                passphrase = passphrase
+                            )
+                        }
+                    } finally {
+                        passphrase.fill('\u0000')
+                    }
+                    result.onSuccess { payload ->
+                        passphraseUnlockError = null
+                        pendingPassphraseUnlock = null
+                        if (forRestore) {
+                            pendingRestore = SavedLocalFile(
+                                id = uri.toString(),
+                                name = fileName,
+                                uri = uri,
+                                sizeBytes = 0L,
+                                modifiedMs = System.currentTimeMillis(),
+                                mimeType = "application/octet-stream"
+                            ) to payload
+                        } else {
+                            verifiedBackupDialog = payload.summary
+                        }
+                    }.onFailure { err ->
+                        passphraseUnlockError = err.message ?: "Incorrect backup passphrase or corrupted backup file"
+                    }
+                }
+            },
+            onDismiss = {
+                passphraseUnlockError = null
+                pendingPassphraseUnlock = null
+            }
+        )
+    }
+
+    pendingRestore?.let { (file, payload) ->
         RestoreBackupConfirmDialog(
             file = file,
-            summary = summary,
-            onConfirm = { targetFile ->
-                viewModel.restoreEncryptedBackup(targetFile) { result ->
-                    result.onSuccess { (_, imported) ->
+            summary = payload.summary,
+            onConfirm = { _ ->
+                viewModel.restoreBackupPayload(payload) { result ->
+                    result.onSuccess { (_, counts) ->
                         Toast.makeText(
                             context,
-                            "Restored $imported new payment${if (imported == 1) "" else "s"} (duplicates skipped)",
+                            "Restored ${counts.added} new payment${if (counts.added == 1) "" else "s"} (${counts.skippedDuplicates} duplicate${if (counts.skippedDuplicates == 1) "" else "s"} skipped)",
                             Toast.LENGTH_LONG
                         ).show()
-                    }.onFailure {
+                    }.onFailure { err ->
                         Toast.makeText(
                             context,
-                            "Could not restore encrypted backup on this device",
+                            err.message ?: "Could not restore encrypted backup on this device",
                             Toast.LENGTH_LONG
                         ).show()
                     }
@@ -1400,7 +1780,7 @@ private fun MainScaffold(
             onInstallNow = {
                 dismissedUpdateTag = availableUpdate.release.versionName
                 navController.navigate("update")
-                viewModel.downloadUpdate()
+                viewModel.openOfficialReleasesPage()
             },
             onLater = { dismissedUpdateTag = availableUpdate.release.versionName }
         )

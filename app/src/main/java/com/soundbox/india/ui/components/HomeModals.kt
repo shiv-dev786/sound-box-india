@@ -45,17 +45,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.soundbox.india.domain.UpiQrGenerator
 import com.soundbox.india.ui.theme.CardBorder
-import com.soundbox.india.ui.theme.CardWhite
-import com.soundbox.india.ui.theme.DangerRed
 import com.soundbox.india.ui.theme.EmeraldBorder
 import com.soundbox.india.ui.theme.EmeraldGreen
 import com.soundbox.india.ui.theme.EmeraldSoft
 import com.soundbox.india.ui.theme.NavyDeep
-import com.soundbox.india.ui.theme.OffWhiteBg
 import com.soundbox.india.ui.theme.RoyalBlue
 import com.soundbox.india.ui.theme.SaffronOrange
-import com.soundbox.india.ui.theme.SlatePrimary
-import com.soundbox.india.ui.theme.SlateSecondary
+import com.soundbox.india.ui.theme.SoundboxTheme
 
 /** Modal for configuring Shop Name and Shop Location/Owner on the device (zero fake defaults). */
 @Composable
@@ -149,6 +145,7 @@ fun MyQrCodeDialog(
     onShareQr: (upiId: String, shopName: String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = SoundboxTheme.colors
     val cleanedSavedUpi = upiId.trim()
     var editing by remember(cleanedSavedUpi) { mutableStateOf(!UpiQrGenerator.isValidUpiId(cleanedSavedUpi)) }
     var draftUpi by remember(cleanedSavedUpi) { mutableStateOf(cleanedSavedUpi) }
@@ -170,25 +167,25 @@ fun MyQrCodeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CardWhite,
+        containerColor = palette.card,
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                NeonIconBadge(Icons.Filled.QrCode2, tint = NavyDeep, size = 36.dp)
+                NeonIconBadge(Icons.Filled.QrCode2, tint = palette.headerIconTint, size = 36.dp)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = "My Payment QR",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = SlatePrimary
+                        color = palette.textPrimary
                     )
                     Text(
                         text = "Download & Print for Shop",
                         style = MaterialTheme.typography.bodySmall,
-                        color = SlateSecondary
+                        color = palette.textSecondary
                     )
                 }
             }
@@ -205,7 +202,7 @@ fun MyQrCodeDialog(
                     Text(
                         text = "Enter your own UPI ID (username@bankhandle) to generate a universal NPCI-compliant QR code. Payments go 100% directly to your bank account.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = SlateSecondary
+                        color = palette.textSecondary
                     )
                     OutlinedTextField(
                         value = draftUpi,
@@ -217,7 +214,7 @@ fun MyQrCodeDialog(
                             if (showValidationError) {
                                 Text(
                                     text = "Enter a valid UPI ID (example: name@bankhandle, no spaces)",
-                                    color = DangerRed
+                                    color = palette.danger
                                 )
                             } else {
                                 Text("Spaces are automatically trimmed before encoding")
@@ -335,7 +332,7 @@ fun MyQrCodeDialog(
                         text = "Download High-Res QR",
                         onClick = { onDownloadHighResQr(cleanedSavedUpi, shopName) },
                         icon = Icons.Filled.Download,
-                        containerColor = NavyDeep,
+                        containerColor = palette.primaryAction,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("download_high_res_qr_button")
@@ -349,7 +346,7 @@ fun MyQrCodeDialog(
                             text = "Share QR",
                             onClick = { onShareQr(cleanedSavedUpi, shopName) },
                             icon = Icons.Filled.Share,
-                            tint = RoyalBlue,
+                            tint = if (palette.isDark) Color(0xFF60A5FA) else RoyalBlue,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("share_qr_button")
@@ -361,7 +358,7 @@ fun MyQrCodeDialog(
                                 editing = true
                             },
                             icon = Icons.Filled.Edit,
-                            tint = NavyDeep,
+                            tint = palette.headerIconTint,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("edit_upi_id_button")
@@ -372,7 +369,7 @@ fun MyQrCodeDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = NavyDeep, fontWeight = FontWeight.Bold)
+                Text("Close", color = palette.primaryAction, fontWeight = FontWeight.Bold)
             }
         }
     )

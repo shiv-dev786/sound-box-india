@@ -11,7 +11,6 @@
 -keep public class com.soundbox.india.detection.PaymentNotificationListener { *; }
 -keep public class com.soundbox.india.detection.PaymentMonitorService { *; }
 -keep public class com.soundbox.india.detection.BootReceiver { *; }
--keep public class com.soundbox.india.update.UpdateInstallResultReceiver { *; }
 
 # Strip verbose debug logs in release builds
 -assumenosideeffects class android.util.Log {

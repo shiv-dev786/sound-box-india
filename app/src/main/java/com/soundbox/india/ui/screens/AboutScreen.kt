@@ -165,7 +165,7 @@ fun AboutScreen(
                         HorizontalDivider(color = palette.cardBorder)
                         Spacer(Modifier.height(12.dp))
 
-                        AboutMetaRow("Version", "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
+                        AboutMetaRow("Version", BuildConfig.VERSION_NAME)
                         AboutMetaRow("Package Name", BuildConfig.APPLICATION_ID)
                         AboutMetaRow("Developer", "Made by Shiv Dev")
                         AboutMetaRow("Storage", "100% Local (Room + Keystore AES-256)")

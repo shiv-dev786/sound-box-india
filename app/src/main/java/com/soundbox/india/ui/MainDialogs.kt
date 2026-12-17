@@ -13,18 +13,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.soundbox.india.R
 import com.soundbox.india.data.EncryptedBackupSummary
@@ -53,7 +61,7 @@ internal fun VerifiedBackupDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Decrypted locally using your device's Android Keystore AES-256-GCM key.",
+                    text = "Verified locally (${summary.formatLabel}, Backup Schema v${summary.schemaVersion}).",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary
                 )
@@ -77,6 +85,13 @@ internal fun VerifiedBackupDialog(
                     fontWeight = FontWeight.Bold,
                     color = palette.primaryAction
                 )
+                if (summary.staffCount > 0 || summary.customAppCount > 0) {
+                    Text(
+                        text = "Team: ${summary.staffCount} • Custom Apps: ${summary.customAppCount}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textSecondary
+                    )
+                }
                 Text(
                     text = "Saved: ${summary.exportedAtReadable}",
                     style = MaterialTheme.typography.labelSmall,
@@ -113,7 +128,7 @@ internal fun RestoreBackupConfirmDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "This backup was verified with your device's Keystore AES-256 key. Existing records will be preserved and duplicates will be skipped.",
+                    text = "This backup (${summary.formatLabel}, v${summary.schemaVersion}) was verified on your device. Existing records are preserved and duplicates will be skipped inside an atomic database transaction.",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary
                 )
@@ -130,6 +145,13 @@ internal fun RestoreBackupConfirmDialog(
                     fontWeight = FontWeight.Bold,
                     color = palette.emerald
                 )
+                if (summary.staffCount > 0 || summary.customAppCount > 0) {
+                    Text(
+                        text = "Includes ${summary.staffCount} staff & ${summary.customAppCount} custom app entries",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textSecondary
+                    )
+                }
                 Text(
                     text = "Created: ${summary.exportedAtReadable}",
                     style = MaterialTheme.typography.labelSmall,
@@ -150,6 +172,166 @@ internal fun RestoreBackupConfirmDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
+                Text("Cancel", color = palette.textSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+internal fun BackupPassphraseCreateDialog(
+    onConfirm: (CharArray) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = SoundboxTheme.colors
+    var passphrase by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    val errorText = when {
+        passphrase.isNotEmpty() && passphrase.length < 6 -> "Passphrase must be at least 6 characters"
+        confirm.isNotEmpty() && passphrase != confirm -> "Passphrases do not match"
+        else -> null
+    }
+    val valid = passphrase.length >= 6 && passphrase == confirm
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.card,
+        title = {
+            Text(
+                text = "Set Portable Backup Passphrase",
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Your backup is encrypted with PBKDF2-HMAC-SHA256 + AES-256-GCM so you can safely restore it on another device. This passphrase is never saved on disk.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary
+                )
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    label = { Text("Passphrase (min 6 chars)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("backup_passphrase_input")
+                )
+                OutlinedTextField(
+                    value = confirm,
+                    onValueChange = { confirm = it },
+                    label = { Text("Confirm Passphrase") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("backup_passphrase_confirm_input")
+                )
+                if (errorText != null) {
+                    Text(
+                        text = errorText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.danger
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valid,
+                onClick = {
+                    val chars = passphrase.toCharArray()
+                    passphrase = ""
+                    confirm = ""
+                    onConfirm(chars)
+                },
+                modifier = Modifier.testTag("backup_passphrase_save_button")
+            ) {
+                Text("Encrypt & Save", color = palette.emerald, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                passphrase = ""
+                confirm = ""
+                onDismiss()
+            }) {
+                Text("Cancel", color = palette.textSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+internal fun BackupPassphraseUnlockDialog(
+    fileName: String,
+    errorMessage: String? = null,
+    onUnlock: (CharArray) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = SoundboxTheme.colors
+    var passphrase by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.card,
+        title = {
+            Text(
+                text = "Unlock Portable Backup",
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Enter the passphrase used when '$fileName' was created.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary
+                )
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    label = { Text("Backup Passphrase") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("unlock_backup_passphrase_input")
+                )
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.danger
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = passphrase.isNotEmpty(),
+                onClick = {
+                    val chars = passphrase.toCharArray()
+                    passphrase = ""
+                    onUnlock(chars)
+                },
+                modifier = Modifier.testTag("unlock_backup_confirm_button")
+            ) {
+                Text("Decrypt", color = palette.emerald, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                passphrase = ""
+                onDismiss()
+            }) {
                 Text("Cancel", color = palette.textSecondary)
             }
         }
@@ -209,14 +391,14 @@ internal fun UpdateAvailableDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = availableUpdate.release.notes.ifBlank {
-                        "A newer version of Sound Box India is ready with the latest improvements."
+                        "A newer verified version of Sound Box India is available on the official GitHub Releases page."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textPrimary
                 )
                 Spacer(Modifier.height(4.dp))
                 SaffronButton(
-                    text = "नया अपडेट डाउनलोड करें",
+                    text = "GitHub Releases खोलें",
                     onClick = onInstallNow,
                     modifier = Modifier
                         .fillMaxWidth()

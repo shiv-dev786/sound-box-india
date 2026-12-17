@@ -39,7 +39,8 @@ object PaymentPopupNotifier {
     fun showFullScreenPaymentAlert(
         context: Context,
         event: PaymentPopupEvent,
-        autoDismissSeconds: Int
+        autoDismissSeconds: Int,
+        redactSensitive: Boolean = true
     ) {
         runCatching {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -62,6 +63,26 @@ object PaymentPopupNotifier {
                 ContextCompat.getDrawable(context, R.drawable.ic_brand_logo)?.toBitmap(128, 128)
             }.getOrNull()
 
+            val visibility = if (redactSensitive) {
+                NotificationCompat.VISIBILITY_PRIVATE
+            } else {
+                NotificationCompat.VISIBILITY_PUBLIC
+            }
+
+            val publicFallback = if (redactSensitive) {
+                NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("Sound Box India")
+                    .setContentText("New payment received • Unlock to view details")
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_STATUS)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setSilent(true)
+                    .build()
+            } else {
+                null
+            }
+
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setLargeIcon(largeIcon)
@@ -69,10 +90,14 @@ object PaymentPopupNotifier {
                 .setContentText("From ${event.displayPayerName} via ${event.upiApp}")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setVisibility(visibility)
                 .setSilent(true)
                 .setAutoCancel(true)
                 .setContentIntent(tapPendingIntent)
+
+            if (publicFallback != null) {
+                builder.setPublicVersion(publicFallback)
+            }
 
             if (autoDismissSeconds > 0) {
                 builder.setTimeoutAfter(autoDismissSeconds * 1000L + 2_000L)
@@ -101,7 +126,7 @@ object PaymentPopupNotifier {
             description = context.getString(R.string.popup_channel_desc)
             setSound(null, null) // Silent channel so TTS voice announcement is the sole audio output
             enableVibration(false)
-            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
             setBypassDnd(false)
         }
         manager.createNotificationChannel(channel)

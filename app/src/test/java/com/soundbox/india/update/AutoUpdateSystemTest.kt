@@ -2,7 +2,6 @@ package com.soundbox.india.update
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -16,6 +15,7 @@ import com.soundbox.india.core.model.PaymentType
 import com.soundbox.india.core.model.Transaction
 import com.soundbox.india.core.model.TransactionSource
 import com.soundbox.india.core.model.ValidationStatus
+import com.soundbox.india.data.LocalStorageManager
 import com.soundbox.india.testutil.FakeAndroidKeyStore
 import com.soundbox.india.ui.screens.UpdateScreen
 import com.soundbox.india.ui.theme.SoundboxTheme
@@ -28,7 +28,6 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -39,6 +38,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 import java.math.BigDecimal
@@ -50,9 +50,6 @@ import java.util.concurrent.TimeUnit
 class AutoUpdateSystemTest {
 
     companion object {
-        private const val CERT_TRUSTED = "1111111111111111111111111111111111111111111111111111111111111111"
-        private const val CERT_WRONG = "9999999999999999999999999999999999999999999999999999999999999999"
-
         @BeforeClass
         @JvmStatic
         fun setUpKeystore() {
@@ -77,7 +74,7 @@ class AutoUpdateSystemTest {
     fun tearDown() {
         scope.cancel()
         runCatching { server.shutdown() }
-        File(app.filesDir, ApkDownloader.UPDATES_DIR_NAME).deleteRecursively()
+        File(app.filesDir, LocalStorageManager.LEGACY_UPDATES_DIR_NAME).deleteRecursively()
     }
 
     private fun testOkHttp(): OkHttpClient = OkHttpClient.Builder()
@@ -89,39 +86,27 @@ class AutoUpdateSystemTest {
         .build()
 
     private fun localValidator(url: String?): Boolean =
-        !url.isNullOrBlank() && (url.startsWith("http://localhost") || url.startsWith("http://127.0.0.1") || UpdateLogic.isAllowedHttpsUrl(url))
+        !url.isNullOrBlank() && (
+            url.startsWith("http://localhost") ||
+                url.startsWith("http://127.0.0.1") ||
+                UpdateLogic.isAllowedHttpsUrl(url)
+            )
 
     private fun sha256Of(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private fun fakeInspector(
         installedVersionName: String,
-        installedVersionCode: Long,
-        installedCert: String = CERT_TRUSTED,
-        archivePackageName: String = app.packageName,
-        archiveVersionCode: Long = installedVersionCode + 1L,
-        archiveVersionName: String = "1.0.1",
-        archiveSigners: Set<String> = setOf(CERT_TRUSTED)
+        installedVersionCode: Long
     ): ApkVerifier.PackageInspector = object : ApkVerifier.PackageInspector {
         override fun inspectInstalled(context: Context) = ApkVerifier.ParsedPackageMetadata(
             packageName = context.packageName,
             versionCode = installedVersionCode,
-            versionName = installedVersionName,
-            signerSha256Set = setOf(installedCert)
-        )
-
-        override fun inspectArchive(context: Context, apk: File) = ApkVerifier.ParsedPackageMetadata(
-            packageName = archivePackageName,
-            versionCode = archiveVersionCode,
-            versionName = archiveVersionName,
-            signerSha256Set = archiveSigners
+            versionName = installedVersionName
         )
     }
 
-    private fun buildManager(
-        inspector: ApkVerifier.PackageInspector,
-        availableBytes: Long = 512L * 1024L * 1024L
-    ): UpdateManager {
+    private fun buildManager(inspector: ApkVerifier.PackageInspector): UpdateManager {
         val baseUrl = server.url("/").toString().trimEnd('/')
         val client = GitHubReleaseClient(
             owner = "shiv-dev786",
@@ -130,17 +115,10 @@ class AutoUpdateSystemTest {
             urlValidator = ::localValidator,
             okHttpClient = testOkHttp()
         )
-        val downloader = ApkDownloader(
-            context = app,
-            okHttpClient = testOkHttp(),
-            urlValidator = ::localValidator,
-            availableBytesProvider = { availableBytes }
-        )
         return UpdateManager(
             context = app,
             client = client,
             scope = scope,
-            downloader = downloader,
             packageInspector = inspector
         )
     }
@@ -149,21 +127,6 @@ class AutoUpdateSystemTest {
         repeat(120) {
             val s = manager.state.value
             if (s !is UpdateState.Checking && s !is UpdateState.Idle) return s
-            delay(25)
-        }
-        return manager.state.value
-    }
-
-    private suspend fun awaitTerminalDownload(manager: UpdateManager): UpdateState {
-        repeat(200) {
-            val s = manager.state.value
-            if (s is UpdateState.ReadyToInstall ||
-                s is UpdateState.PermissionRequired ||
-                s is UpdateState.Installed ||
-                s is UpdateState.Failed
-            ) {
-                return s
-            }
             delay(25)
         }
         return manager.state.value
@@ -325,194 +288,9 @@ class AutoUpdateSystemTest {
         assertEquals(UpdateFailureKind.ASSET_MISSING, (state as UpdateState.Failed).kind)
     }
 
-    // 7. Invalid SHA-256 -> Verification Failed + incomplete/tampered APK deleted
+    // 7. Browser release launcher validates HTTPS allowlist & preserves local Room + DataStore data
     @Test
-    fun scenario07_invalidSha256_failsVerificationAndDeletesApk() = runBlocking {
-        val apkBytes = "REAL_APK_BYTES".toByteArray()
-        val wrongSha = "a".repeat(64)
-        val apkUrl = server.url("/releases/download/v1.0.1/SoundBoxIndia-v1.0.1.apk").toString()
-
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """
-                {
-                  "tag_name": "v1.0.1",
-                  "draft": false,
-                  "prerelease": false,
-                  "body": "versionCode: 7\nSHA-256: $wrongSha",
-                  "assets": [
-                    { "name": "SoundBoxIndia-v1.0.1.apk", "browser_download_url": "$apkUrl", "size": ${apkBytes.size} }
-                  ]
-                }
-                """.trimIndent()
-            )
-        )
-        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(apkBytes)))
-
-        val manager = buildManager(fakeInspector("1.0.0", 6L))
-        manager.check()
-        assertTrue(awaitTerminalCheck(manager) is UpdateState.Available)
-
-        manager.downloadUpdate()
-        val state = awaitTerminalDownload(manager)
-        assertTrue("Expected Failed but got $state", state is UpdateState.Failed)
-        assertEquals(UpdateFailureKind.VERIFICATION_FAILED, (state as UpdateState.Failed).kind)
-        val updatesDir = File(app.filesDir, ApkDownloader.UPDATES_DIR_NAME)
-        assertEquals(0, updatesDir.listFiles()?.size ?: 0)
-    }
-
-    // 8. Wrong package name -> Verification Failed
-    @Test
-    fun scenario08_wrongPackageName_failsVerification() = runBlocking {
-        val apkBytes = "APK_WRONG_PACKAGE".toByteArray()
-        val sha = sha256Of(apkBytes)
-        val apkUrl = server.url("/releases/download/v1.0.1/SoundBoxIndia-v1.0.1.apk").toString()
-
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """
-                {
-                  "tag_name": "v1.0.1",
-                  "draft": false,
-                  "prerelease": false,
-                  "body": "versionCode: 7\nSHA-256: $sha",
-                  "assets": [
-                    { "name": "SoundBoxIndia-v1.0.1.apk", "browser_download_url": "$apkUrl", "size": ${apkBytes.size} }
-                  ]
-                }
-                """.trimIndent()
-            )
-        )
-        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(apkBytes)))
-
-        val manager = buildManager(
-            fakeInspector("1.0.0", 6L, archivePackageName = "com.malicious.clone")
-        )
-        manager.check()
-        assertTrue(awaitTerminalCheck(manager) is UpdateState.Available)
-        manager.downloadUpdate()
-        val state = awaitTerminalDownload(manager)
-        assertTrue(state is UpdateState.Failed)
-        assertEquals(UpdateFailureKind.VERIFICATION_FAILED, (state as UpdateState.Failed).kind)
-    }
-
-    // 9. Wrong signing certificate -> Signature Mismatch
-    @Test
-    fun scenario09_wrongSigningCertificate_failsSignatureMismatch() = runBlocking {
-        val apkBytes = "APK_WRONG_CERT".toByteArray()
-        val sha = sha256Of(apkBytes)
-        val apkUrl = server.url("/releases/download/v1.0.1/SoundBoxIndia-v1.0.1.apk").toString()
-
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """
-                {
-                  "tag_name": "v1.0.1",
-                  "draft": false,
-                  "prerelease": false,
-                  "body": "versionCode: 7\nSHA-256: $sha",
-                  "assets": [
-                    { "name": "SoundBoxIndia-v1.0.1.apk", "browser_download_url": "$apkUrl", "size": ${apkBytes.size} }
-                  ]
-                }
-                """.trimIndent()
-            )
-        )
-        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(apkBytes)))
-
-        val manager = buildManager(
-            fakeInspector("1.0.0", 6L, installedCert = CERT_TRUSTED, archiveSigners = setOf(CERT_WRONG))
-        )
-        manager.check()
-        assertTrue(awaitTerminalCheck(manager) is UpdateState.Available)
-        manager.downloadUpdate()
-        val state = awaitTerminalDownload(manager)
-        assertTrue(state is UpdateState.Failed)
-        assertEquals(UpdateFailureKind.SIGNATURE_MISMATCH, (state as UpdateState.Failed).kind)
-    }
-
-    // 10. Correct signing certificate -> ReadyToInstall ("Download Complete")
-    @Test
-    fun scenario10_correctSigningCertificate_transitionsToReadyToInstall() = runBlocking {
-        val apkBytes = "VALID_SIGNED_APK_BYTES".toByteArray()
-        val sha = sha256Of(apkBytes)
-        val apkUrl = server.url("/releases/download/v1.0.1/SoundBoxIndia-v1.0.1.apk").toString()
-
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """
-                {
-                  "tag_name": "v1.0.1",
-                  "draft": false,
-                  "prerelease": false,
-                  "body": "versionCode: 7\nSHA-256: $sha",
-                  "assets": [
-                    { "name": "SoundBoxIndia-v1.0.1.apk", "browser_download_url": "$apkUrl", "size": ${apkBytes.size} }
-                  ]
-                }
-                """.trimIndent()
-            )
-        )
-        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(apkBytes)))
-
-        val manager = buildManager(fakeInspector("1.0.0", 6L, installedCert = CERT_TRUSTED, archiveSigners = setOf(CERT_TRUSTED)))
-        manager.check()
-        assertTrue(awaitTerminalCheck(manager) is UpdateState.Available)
-        manager.downloadUpdate()
-        val state = awaitTerminalDownload(manager)
-        assertTrue("Expected ReadyToInstall but got $state", state is UpdateState.ReadyToInstall)
-        val ready = state as UpdateState.ReadyToInstall
-        assertEquals(sha, ready.verifiedInfo.fileSha256)
-        assertEquals(CERT_TRUSTED, ready.verifiedInfo.signerSha256)
-        assertTrue(ready.apkFile.isFile)
-    }
-
-    // 11. User cancels installation -> USER_CANCELLED while retaining verified APK for retry
-    @Test
-    fun scenario11_userCancelsInstall_retainsVerifiedApkAndHandlesAbortedStatus() = runBlocking {
-        val apkBytes = "VALID_SIGNED_APK_CANCEL".toByteArray()
-        val sha = sha256Of(apkBytes)
-        val apkUrl = server.url("/releases/download/v1.0.1/SoundBoxIndia-v1.0.1.apk").toString()
-
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """
-                {
-                  "tag_name": "v1.0.1",
-                  "draft": false,
-                  "prerelease": false,
-                  "body": "versionCode: 7\nSHA-256: $sha",
-                  "assets": [
-                    { "name": "SoundBoxIndia-v1.0.1.apk", "browser_download_url": "$apkUrl", "size": ${apkBytes.size} }
-                  ]
-                }
-                """.trimIndent()
-            )
-        )
-        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(apkBytes)))
-
-        val manager = buildManager(fakeInspector("1.0.0", 6L))
-        manager.check()
-        assertTrue(awaitTerminalCheck(manager) is UpdateState.Available)
-        manager.downloadUpdate()
-        assertTrue(awaitTerminalDownload(manager) is UpdateState.ReadyToInstall)
-
-        UpdateInstallResultReceiver().onReceive(
-            app,
-            Intent().putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_ABORTED)
-        )
-        delay(80)
-        val state = manager.state.value
-        assertTrue("Expected Failed(USER_CANCELLED) but got $state", state is UpdateState.Failed)
-        val cancelled = state as UpdateState.Failed
-        assertEquals(UpdateFailureKind.USER_CANCELLED, cancelled.kind)
-        assertNotNull(cancelled.verifiedReadyApk)
-    }
-
-    // 12 & 13. User completes installation & Existing app data (Room, DataStore, Keystore) survives
-    @Test
-    fun scenario12and13_installSuccessAndExistingAppDataSurvivesUpdate() = runBlocking {
-        // Seed merchant shop data & payment transaction prior to update
+    fun scenario07_openOfficialReleasesPageLaunchesSafeHttpsAndPreservesAppData() = runBlocking {
         app.container.settings.setShopName("Sharma Kirana")
         app.container.settings.setUpiId("sharma@okaxis")
         app.container.transactions.clearTransactions()
@@ -532,10 +310,7 @@ class AutoUpdateSystemTest {
             )
         )
 
-        val apkBytes = "VALID_SIGNED_APK_SUCCESS".toByteArray()
-        val sha = sha256Of(apkBytes)
         val apkUrl = server.url("/releases/download/v1.0.1/SoundBoxIndia-v1.0.1.apk").toString()
-
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(
                 """
@@ -543,34 +318,32 @@ class AutoUpdateSystemTest {
                   "tag_name": "v1.0.1",
                   "draft": false,
                   "prerelease": false,
-                  "body": "versionCode: 7\nSHA-256: $sha",
+                  "html_url": "https://github.com/shiv-dev786/sound-box-india/releases/tag/v1.0.1",
+                  "body": "versionCode: 7",
                   "assets": [
-                    { "name": "SoundBoxIndia-v1.0.1.apk", "browser_download_url": "$apkUrl", "size": ${apkBytes.size} }
+                    { "name": "SoundBoxIndia-v1.0.1.apk", "browser_download_url": "$apkUrl", "size": 1024 }
                   ]
                 }
                 """.trimIndent()
             )
         )
-        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(apkBytes)))
 
         val manager = buildManager(fakeInspector("1.0.0", 6L))
         manager.check()
         assertTrue(awaitTerminalCheck(manager) is UpdateState.Available)
-        manager.downloadUpdate()
-        val ready = awaitTerminalDownload(manager) as UpdateState.ReadyToInstall
-        assertTrue(ready.apkFile.exists())
 
-        // Simulate OS PackageInstaller STATUS_SUCCESS completion
-        UpdateInstallResultReceiver().onReceive(
-            app,
-            Intent().putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_SUCCESS)
+        manager.openOfficialReleasesPage()
+        val launched = Shadows.shadowOf(app).nextStartedActivity
+        assertNotNull("Expected browser intent to be started", launched)
+        assertEquals(Intent.ACTION_VIEW, launched.action)
+        assertEquals(
+            "https://github.com/shiv-dev786/sound-box-india/releases/tag/v1.0.1",
+            launched.dataString
         )
-        delay(80)
-        assertTrue("Expected Installed state but got ${manager.state.value}", manager.state.value is UpdateState.Installed)
 
-        // Verify temporary update APK directory cleaned up while all user Room + DataStore data survived intact
-        val updatesDir = File(app.filesDir, ApkDownloader.UPDATES_DIR_NAME)
-        assertEquals(0, updatesDir.listFiles()?.size ?: 0)
+        // Verify legacy updates directory remains clean and all local Room + DataStore data is intact
+        val legacyUpdatesDir = File(app.filesDir, LocalStorageManager.LEGACY_UPDATES_DIR_NAME)
+        assertEquals(0, legacyUpdatesDir.listFiles()?.size ?: 0)
         val savedSettings = app.container.settings.current()
         assertEquals("Sharma Kirana", savedSettings.shopName)
         assertEquals("sharma@okaxis", savedSettings.upiId)
@@ -578,8 +351,18 @@ class AutoUpdateSystemTest {
         assertTrue(txs.any { it.transactionId == "update_survival_tx_1" && it.amount.compareTo(BigDecimal("1250")) == 0 })
     }
 
+    // 8. Disallowed URL falls back strictly to official GitHub Releases HTTPS URL
     @Test
-    fun extra_draftAndPrereleaseAreIgnoredAndInsufficientStorageHandled() = runBlocking {
+    fun scenario08_untrustedReleaseUrlFallsBackToOfficialHttpsUrl() {
+        val result = ApkInstaller.openReleasesPage(app, "http://untrusted.example.com/evil.apk")
+        assertTrue(result.isSuccess)
+        val launched = Shadows.shadowOf(app).nextStartedActivity
+        assertNotNull(launched)
+        assertEquals(ApkInstaller.OFFICIAL_RELEASES_URL, launched.dataString)
+    }
+
+    @Test
+    fun extra_draftAndPrereleaseAreIgnored() = runBlocking {
         // First response: /releases/latest returns 404; /releases list has draft + prerelease + older stable
         server.enqueue(MockResponse().setResponseCode(404))
         val stableApk = server.url("/releases/download/v1.0.1/SoundBoxIndia-v1.0.1.apk").toString()
@@ -604,15 +387,10 @@ class AutoUpdateSystemTest {
             )
         )
 
-        val manager = buildManager(fakeInspector("1.0.0", 6L), availableBytes = 1024L)
+        val manager = buildManager(fakeInspector("1.0.0", 6L))
         manager.check()
         val avail = awaitTerminalCheck(manager) as UpdateState.Available
         assertEquals("1.0.1", avail.release.versionName)
-
-        // Low storage triggers INSUFFICIENT_STORAGE cleanly
-        manager.downloadUpdate()
-        val failed = awaitTerminalDownload(manager) as UpdateState.Failed
-        assertEquals(UpdateFailureKind.INSUFFICIENT_STORAGE, failed.kind)
     }
 }
 
@@ -632,7 +410,7 @@ class UpdateCenterUiTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun updateCenterUiDisplaysTitleStatusAndHindiButtons() {
+    fun updateCenterUiDisplaysTitleStatusAndBrowserReleaseButton() {
         val sampleRelease = ReleaseInfo(
             versionCode = 7L,
             versionName = "1.0.1",
@@ -660,6 +438,6 @@ class UpdateCenterUiTest {
         composeRule.onNodeWithTag("update_status_badge").assertIsDisplayed()
         composeRule.onNodeWithText("Update Available").assertIsDisplayed()
         composeRule.onNodeWithTag("update_center_list").performScrollToNode(hasTestTag("update_screen_download_button"))
-        composeRule.onNodeWithText("नया अपडेट डाउनलोड करें").assertIsDisplayed()
+        composeRule.onNodeWithTag("update_screen_download_button").assertIsDisplayed()
     }
 }

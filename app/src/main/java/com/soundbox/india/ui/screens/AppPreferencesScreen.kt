@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notifications
@@ -173,7 +174,7 @@ fun AppPreferencesScreen(
                             Icon(Icons.Filled.DarkMode, contentDescription = null, tint = palette.saffron)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (isHindiUi) "ऐप थीम" else "App Theme",
+                                text = "Theme",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = palette.textPrimary
@@ -181,42 +182,55 @@ fun AppPreferencesScreen(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = if (isHindiUi) "दिन या रात के उपयोग के लिए थीम चुनें" else "Choose Light fintech, Dark navy, or follow System",
+                            text = "Choose your preferred appearance.",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textSecondary
                         )
                         Spacer(Modifier.height(12.dp))
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            ThemeMode.entries.forEach { mode ->
+                            listOf(
+                                ThemeMode.LIGHT to "Light Mode",
+                                ThemeMode.DARK to "Dark Mode",
+                                ThemeMode.SYSTEM to "System Default"
+                            ).forEach { (mode, modeLabel) ->
                                 val selected = settings.theme == mode
                                 Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (selected) palette.primaryAction else palette.surfaceMuted,
-                                    border = if (selected) null else BorderStroke(1.dp, palette.cardBorder),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) palette.infoBg else palette.surfaceMuted,
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) palette.primaryAction else palette.cardBorder
+                                    ),
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(50))
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable { onTheme(mode) }
                                         .testTag("pref_theme_${mode.name.lowercase()}")
                                 ) {
-                                    Box(
-                                        modifier = Modifier.padding(vertical = 10.dp),
-                                        contentAlignment = Alignment.Center
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        val modeLabel = when (mode) {
-                                            ThemeMode.LIGHT -> if (isHindiUi) "लाइट" else "Light"
-                                            ThemeMode.DARK -> if (isHindiUi) "डार्क" else "Dark"
-                                            ThemeMode.SYSTEM -> if (isHindiUi) "सिस्टम" else "System"
-                                        }
                                         Text(
                                             text = modeLabel,
                                             style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (selected) Color.White else palette.textPrimary
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                            color = palette.textPrimary,
+                                            modifier = Modifier.weight(1f)
                                         )
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = "$modeLabel selected",
+                                                tint = palette.emeraldBright,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
