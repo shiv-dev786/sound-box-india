@@ -2,6 +2,10 @@
 
 Distinguish every Sound Box India release by incrementing `versionCode` and `versionName` (`v<versionName>`).
 
+## v1.0.1 (versionCode 8)
+
+- Bump release version to v1.0.1 (versionCode 8) with Light/Dark/System theme system, zero-flash startup, and hidden build numbers.
+
 ## v1.0.0 (versionCode 7)
 
 - Clean Semantic Versioning (`1.0.0`) backed by centralized `version.properties` and monotonic `versionCode` release automation, with internal build numbers hidden from all user-facing UI.
