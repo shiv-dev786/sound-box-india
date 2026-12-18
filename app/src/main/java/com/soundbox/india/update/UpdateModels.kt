@@ -58,6 +58,18 @@ sealed interface UpdateState {
         val installedVersionName: String = ""
     ) : UpdateState
 
+    data class Downloading(
+        val release: ReleaseInfo,
+        val progressPercent: Int,
+        val downloadedBytes: Long,
+        val totalBytes: Long
+    ) : UpdateState
+
+    data class ReadyToInstall(
+        val release: ReleaseInfo,
+        val apkFile: java.io.File
+    ) : UpdateState
+
     data class Failed(
         val message: String,
         val release: ReleaseInfo? = null,

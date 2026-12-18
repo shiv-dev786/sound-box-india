@@ -2,6 +2,7 @@
 <!-- Shares locally generated PDF/CSV reports and QR standees via FileProvider only. -->
 <paths>
     <cache-path name="reports" path="reports/" />
+    <cache-path name="apk_updates" path="updates/" />
     <external-files-path name="local_docs" path="Documents/SoundBoxIndia/" />
     <external-files-path name="local_pictures" path="Pictures/SoundBoxIndia/" />
 </paths>

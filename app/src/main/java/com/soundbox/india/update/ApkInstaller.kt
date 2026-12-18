@@ -3,16 +3,17 @@ package com.soundbox.india.update
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import com.soundbox.india.core.common.AppLog
+import java.io.File
 
 /**
- * Play-Protect-safe release page launcher.
- *
- * Opens only allow-listed HTTPS GitHub Releases pages in the device's system browser via
- * [Intent.ACTION_VIEW], eliminating in-app APK downloading and `REQUEST_INSTALL_PACKAGES`.
+ * Handles secure in-app APK installation via Android PackageInstaller intent with FileProvider URI permissions.
  */
 object ApkInstaller {
 
@@ -29,6 +30,26 @@ object ApkInstaller {
         val targetUrl = httpsUrl.trim().takeIf { UpdateLogic.isAllowedHttpsUrl(it) }
             ?: OFFICIAL_RELEASES_URL
         return openUrlInBrowser(context, targetUrl)
+    }
+
+    fun installApk(context: Context, apkFile: File): Result<Unit> = runCatching {
+        if (!apkFile.exists() || apkFile.length() <= 0L) {
+            throw UpdateException("APK file is missing or empty.", UpdateFailureKind.VERIFICATION_FAILED)
+        }
+        val authority = "${context.packageName}.fileprovider"
+        val apkUri: Uri = FileProvider.getUriForFile(context, authority, apkFile)
+
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        context.startActivity(intent)
+    }.onFailure { exception ->
+        AppLog.warn("ApkInstaller", "Failed to launch package installer", exception)
+        showFallbackToast(context, "अपडेट इंस्टॉल करने में विफल: ${exception.localizedMessage ?: "Unknown error"}")
     }
 
     private fun openUrlInBrowser(context: Context, targetUrl: String): Result<Unit> =

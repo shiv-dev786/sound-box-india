@@ -33,7 +33,7 @@ class GitHubReleaseClient(
     private val repo: String,
     private val apiBaseUrl: String = DEFAULT_API_BASE_URL,
     private val urlValidator: (String?) -> Boolean = UpdateLogic::isAllowedHttpsUrl,
-    private val okHttpClient: OkHttpClient = defaultOkHttpClient()
+    val okHttpClient: OkHttpClient = defaultOkHttpClient()
 ) {
 
     fun isConfigured(): Boolean = OWNER.matches(owner) && REPO.matches(repo)

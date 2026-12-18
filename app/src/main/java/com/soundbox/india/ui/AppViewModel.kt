@@ -741,6 +741,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkForUpdates() = container.updates.check()
 
+    fun startDownloadUpdate(release: com.soundbox.india.update.ReleaseInfo) =
+        container.updates.startDownload(release)
+
+    fun cancelUpdateDownload() = container.updates.cancelDownload()
+
+    fun installReadyApk(apkFile: java.io.File) = container.updates.installReadyApk(apkFile)
+
     fun openOfficialReleasesPage() = container.updates.openOfficialReleasesPage()
 
     fun dismissUpdate() = container.updates.dismiss()
