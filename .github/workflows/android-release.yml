@@ -51,19 +51,19 @@ jobs:
           echo "Working dir   : $(pwd)"
 
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           java-version: "21"
           distribution: "temurin"
 
       - name: Set up Gradle cache
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@v3
 
       - name: Cache Robolectric runtime SDKs
-        uses: actions/cache@v5
+        uses: actions/cache@v4
         with:
           path: ~/.m2/repository/org/robolectric
           key: ${{ runner.os }}-robolectric-${{ hashFiles('app/build.gradle.kts') }}
@@ -141,16 +141,16 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           java-version: "21"
           distribution: "temurin"
 
       - name: Set up Gradle cache
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@v3
 
       - name: Resolve & validate version metadata against GitHub Releases
         id: meta
@@ -473,7 +473,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload verified build artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: SoundBoxIndia-${{ steps.meta.outputs.tag }}
           path: |
@@ -507,7 +507,7 @@ jobs:
 
     steps:
       - name: Download verified release artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v4
         with:
           name: SoundBoxIndia-${{ needs.build_release.outputs.tag }}
           path: dist
@@ -525,16 +525,20 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository }}/releases/tags/${TAG}")
           if [ "$STATUS" = "200" ]; then
-            STALE_IDS=$(python3 -c '
-import json, sys
-apk_name = sys.argv[1]
-expected = {apk_name, apk_name + ".sha256", "update.json"}
-data = json.load(open("/tmp/release_check.json", encoding="utf-8"))
-for a in data.get("assets", []):
-    name = a.get("name", "")
-    if name not in expected or name.endswith(".apk") or name.endswith(".sha256"):
-        print(str(a["id"]) + ":" + name)
-' "$APK_NAME")
+            STALE_IDS=$(python3 - "$APK_NAME" << 'PY_STALE'
+import json, os, sys
+apk = sys.argv[1]
+if os.path.exists("/tmp/release_check.json"):
+    try:
+        data = json.load(open("/tmp/release_check.json", encoding="utf-8"))
+        for a in data.get("assets", []):
+            name = a.get("name", "")
+            if name not in {apk, apk + ".sha256", "update.json"}:
+                print(f"{a['id']}:{name}")
+    except Exception:
+        pass
+PY_STALE
+            )
             for entry in $STALE_IDS; do
               ASSET_ID="${entry%%:*}"
               ASSET_NAME="${entry#*:}"
@@ -548,7 +552,7 @@ for a in data.get("assets", []):
           rm -f /tmp/release_check.json
 
       - name: Publish GitHub Release with APK, SHA-256 & update.json
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
