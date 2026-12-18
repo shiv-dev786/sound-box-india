@@ -2,11 +2,11 @@
 
 Distinguish every Sound Box India release by incrementing `versionCode` and `versionName` (`v<versionName>`).
 
+## v1.0.0 (versionCode 10)
+
+- Latest production release of Sound Box India set to v1.0.0 (versionCode 10), superseding v1.0.1 and establishing v1.0.0 as the official Latest release on GitHub.
+
 ## v1.0.0 (versionCode 9)
-
-- Safe version reset to v1.0.0 with versionCode 9, maintaining strict semantic versioning and full offline persistence compatibility.
-
-## v1.0.1 (versionCode 8)
 
 - Bump release version to v1.0.1 (versionCode 8) with Light/Dark/System theme system, zero-flash startup, and hidden build numbers.
 
