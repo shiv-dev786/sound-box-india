@@ -529,16 +529,17 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository }}/releases/tags/${TAG}")
           if [ "$STATUS" = "200" ]; then
-            # Clean up any stale APK/checksum/manifest assets first before updating release
-            STALE_IDS=$(python3 -c '
-          import json, sys
-          expected = {sys.argv[1], sys.argv[1] + ".sha256", "update.json"}
-          data = json.load(open("/tmp/release_check.json", encoding="utf-8"))
-          for a in data.get("assets", []):
-              name = a.get("name", "")
-              if name not in expected or name.endswith(".apk") or name.endswith(".sha256"):
-                  print(f"{a[\"id\"]}:{name}")
-          ' "$APK_NAME")
+            STALE_IDS=$(python3 - "$APK_NAME" << 'PY_STALE'
+import json, sys
+apk_name = sys.argv[1]
+expected = {apk_name, apk_name + ".sha256", "update.json"}
+data = json.load(open("/tmp/release_check.json", encoding="utf-8"))
+for a in data.get("assets", []):
+    name = a.get("name", "")
+    if name not in expected or name.endswith(".apk") or name.endswith(".sha256"):
+        print(f"{a['id']}:{name}")
+PY_STALE
+)
             for entry in $STALE_IDS; do
               ASSET_ID="${entry%%:*}"
               ASSET_NAME="${entry#*:}"
