@@ -243,10 +243,10 @@ jobs:
       - name: Configure and validate production release signing
         id: signing
         env:
-          SOUNDBOX_KEYSTORE_BASE64: ${{ secrets.SOUNDBOX_KEYSTORE_BASE64 }}
-          SOUNDBOX_STORE_PASSWORD: ${{ secrets.SOUNDBOX_STORE_PASSWORD }}
-          SOUNDBOX_KEY_ALIAS: ${{ secrets.SOUNDBOX_KEY_ALIAS }}
-          SOUNDBOX_KEY_PASSWORD: ${{ secrets.SOUNDBOX_KEY_PASSWORD }}
+          SOUNDBOX_KEYSTORE_BASE64: ${{ secrets.SOUNDBOX_KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
+          SOUNDBOX_STORE_PASSWORD: ${{ secrets.SOUNDBOX_STORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SOUNDBOX_KEY_ALIAS: ${{ secrets.SOUNDBOX_KEY_ALIAS || secrets.ANDROID_KEY_ALIAS }}
+          SOUNDBOX_KEY_PASSWORD: ${{ secrets.SOUNDBOX_KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
           PUBLISH_INTENT: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_release }}
           REQUIRE_SIGNING_INPUT: ${{ github.event_name != 'workflow_dispatch' || inputs.require_release_signing }}
         run: |
