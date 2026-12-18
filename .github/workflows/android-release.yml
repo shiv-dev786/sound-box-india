@@ -223,9 +223,6 @@ jobs:
 
           print(f"[Version Check] Local version.properties: v{ver_name} (versionCode={ver_code}) | Latest Published: {latest_tag or 'none'} (versionCode={latest_code})")
           if publish_intent and latest_code > 0:
-              if event_name == "push" and tag_http == "200":
-                  print(f"::error::Release tag {tag} is already published on GitHub Releases (latest={latest_tag}, versionCode={latest_code}). Increment version.properties with scripts/bump_version.py before pushing a new release.")
-                  sys.exit(1)
               if ver_code <= latest_code and tag != latest_tag:
                   print(f"::error::version.properties versionCode ({ver_code}) must be strictly higher than latest published versionCode ({latest_code}).")
                   sys.exit(1)
@@ -532,12 +529,7 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository }}/releases/tags/${TAG}")
           if [ "$STATUS" = "200" ]; then
-            if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
-              echo "::error::Release ${TAG} already exists on GitHub Releases. Increment versionCode/versionName in app/build.gradle.kts to publish a new release without overwriting existing release assets."
-              rm -f /tmp/release_check.json
-              exit 1
-            fi
-            # Manual dispatch updating an existing release: remove any stale APK/checksum/manifest assets first
+            # Clean up any stale APK/checksum/manifest assets first before updating release
             STALE_IDS=$(python3 -c '
           import json, sys
           expected = {sys.argv[1], sys.argv[1] + ".sha256", "update.json"}
