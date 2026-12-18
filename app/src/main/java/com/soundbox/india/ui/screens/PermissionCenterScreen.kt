@@ -47,10 +47,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.remember
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.soundbox.india.R
+import com.soundbox.india.detection.DeviceCompatibilityHelper
 import com.soundbox.india.detection.PermissionCenterSnapshot
 import com.soundbox.india.detection.PermissionState
 import com.soundbox.india.detection.PermissionStatusHelper
@@ -341,6 +343,77 @@ fun PermissionCenterScreen(
                             testTag = "perm_battery_card",
                             buttonTestTag = "perm_battery_button"
                         )
+
+                        val context = LocalContext.current
+                        val (brandTitle, brandInstructions) = remember { DeviceCompatibilityHelper.getManufacturerInstructions() }
+                        val autostartIntent = remember { DeviceCompatibilityHelper.getManufacturerAutostartIntent(context) }
+
+                        GlassCard(contentPadding = 16.dp, modifier = Modifier.testTag("perm_manufacturer_card")) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(palette.saffronSoft),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Settings,
+                                            contentDescription = null,
+                                            tint = palette.saffron,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Background Execution ($brandTitle)",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = palette.textPrimary
+                                        )
+                                        Text(
+                                            text = "Manufacturer Optimization",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.textSecondary
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = brandInstructions,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = DevanagariFontFamily,
+                                    color = palette.textSecondary
+                                )
+
+                                if (autostartIntent != null) {
+                                    NeonButton(
+                                        text = "Open Autostart / Battery Settings",
+                                        onClick = { runCatching { context.startActivity(autostartIntent) } },
+                                        containerColor = palette.primaryAction,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("perm_manufacturer_autostart_button")
+                                    )
+                                } else {
+                                    NeonOutlineButton(
+                                        text = "App Info Settings",
+                                        onClick = onOpenAppSettings,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("perm_manufacturer_settings_button")
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
